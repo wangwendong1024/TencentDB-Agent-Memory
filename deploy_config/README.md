@@ -62,6 +62,29 @@ chmod 700 build-memory-hub-github-auth.sh
 ./build-memory-hub-github-auth.sh
 ```
 
+## Build and enable the MemoryCore MCP image
+
+The published `agentmemory/memory-core:1.0.0` does not contain this branch's
+Streamable HTTP MCP implementation. Build the current source, then opt in:
+
+```bash
+chmod 700 build-memory-core-mcp.sh
+./build-memory-core-mcp.sh
+sed -i 's#^MEMORY_CORE_IMAGE=.*#MEMORY_CORE_IMAGE=dreamlist/memory-core:2.0.0-mcp#' .env
+sed -i 's#^TDAI_MCP_ENABLED=.*#TDAI_MCP_ENABLED=true#' .env
+docker compose --env-file .env up -d --no-deps --force-recreate memory-core
+```
+
+`TDAI_MCP_ALLOWED_ORIGINS` stays empty for native MCP clients that do not send
+an Origin header. Add exact browser origins only when a browser MCP client is
+required. MemoryCore remains bound to `CORE_BIND_ADDRESS`; expose `/mcp` through
+the approved Nginx/VPN path rather than publishing the entire Core API.
+
+The MCP request uses the member's personal `sk-mem` key as its incoming Bearer,
+then binds that identity to `x-tdai-team-id`, `x-tdai-agent-id`, and optional
+session/task headers. It does not use `MEMORY_CORE_GATEWAY_API_KEY` as the member
+identity.
+
 The default host ports avoid the Ubuntu Netdata listener on `127.0.0.1:8125`:
 
 | Endpoint | Host port |
@@ -74,7 +97,7 @@ The default host ports avoid the Ubuntu Netdata listener on `127.0.0.1:8125`:
 ## Deploy
 
 ```bash
-chmod 700 prepare-runtime-env.sh deploy.sh init-admin.sh configure-nps.sh
+chmod 700 prepare-runtime-env.sh deploy.sh init-admin.sh configure-nps.sh build-memory-core-mcp.sh
 ./prepare-runtime-env.sh
 ./deploy.sh
 ./configure-nps.sh

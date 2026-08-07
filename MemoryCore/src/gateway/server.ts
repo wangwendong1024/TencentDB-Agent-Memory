@@ -84,7 +84,11 @@ import {
   wrapApiServiceForTrace,
   wrapApiStoreForTrace,
 } from "../api-trace/index.js";
-import { readApiTraceEnabled } from "../utils/env-config.js";
+import {
+  readApiTraceEnabled,
+  resolveMcpGatewayConfig,
+  type McpGatewayEnvConfig,
+} from "../utils/env-config.js";
 import { makeSkillRouteTable } from "./skill-handlers.js";
 import type { SkillRouterDeps as SkillRouterDeps } from "./skill-handlers.js";
 import {
@@ -108,6 +112,9 @@ import type { PipelineWorker } from "../services/pipeline-worker.js";
 import type { StatefulPipelineManager } from "../utils/stateful-pipeline-manager.js";
 import type { PipelineLogger } from "../utils/pipeline-factory.js";
 import { parsePipelineTimerMember } from "../core/state/timer-member.js";
+import { AgentMemoryCoreClient } from "../mcp/core-client.js";
+import { resolveAgentMemoryMcpContext } from "../mcp/context-auth.js";
+import { handleAgentMemoryMcpRequest } from "../mcp/http-handler.js";
 
 const TAG = "[tdai-gateway]";
 const VERSION = "0.1.0";
@@ -266,6 +273,7 @@ function safeEqual(a: string, b: string): boolean {
 
 export class TdaiGateway {
   private config: GatewayConfig;
+  private readonly mcpConfig: McpGatewayEnvConfig;
   private logger: Logger;
   private core: TdaiCore;
   private server: http.Server | null = null;
@@ -313,6 +321,7 @@ export class TdaiGateway {
 
   constructor(configOverrides?: Partial<GatewayConfig>) {
     this.config = loadGatewayConfig(configOverrides);
+    this.mcpConfig = resolveMcpGatewayConfig();
     this.logger = createConsoleLogger();
 
     // Create host adapter
@@ -692,7 +701,8 @@ export class TdaiGateway {
 
     this.logger.info(
       `Security posture: auth=${authOn ? "ENABLED (Bearer)" : "disabled"} ` +
-      `host=${host} cors=${corsOrigins.length === 0 ? "no-headers" : corsOrigins.includes("*") ? "wildcard(*)" : `allowlist(${corsOrigins.length})`}`
+      `host=${host} cors=${corsOrigins.length === 0 ? "no-headers" : corsOrigins.includes("*") ? "wildcard(*)" : `allowlist(${corsOrigins.length})`} ` +
+      `mcp=${this.mcpConfig.enabled ? `enabled(origin-allowlist=${this.mcpConfig.allowedOrigins.length})` : "disabled"}`
     );
 
     if (!authOn) {
@@ -717,6 +727,12 @@ export class TdaiGateway {
         "CORS allow-list contains '*' — every browser origin can call this " +
         "gateway. Restrict server.corsOrigins to a concrete allow-list for any " +
         "non-local deployment."
+      );
+    }
+    if (this.mcpConfig.enabled && this.mcpConfig.allowedOrigins.includes("*")) {
+      this.logger.warn(
+        "TDAI_MCP_ALLOWED_ORIGINS contains '*' — every browser origin can reach " +
+        "the user-key authenticated MCP endpoint. Use exact origins outside local development."
       );
     }
   }
@@ -800,6 +816,27 @@ export class TdaiGateway {
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
     const method = req.method?.toUpperCase() ?? "GET";
     const pathname = url.pathname;
+
+    // Streamable HTTP MCP has its own per-user authentication and Origin
+    // validation. It must run before the gateway's shared Bearer/CORS gates:
+    // the incoming Bearer is a user_key, not TDAI_GATEWAY_API_KEY.
+    if (pathname === "/mcp" && this.mcpConfig.enabled) {
+      await handleAgentMemoryMcpRequest(req, res, {
+        allowedOrigins: this.mcpConfig.allowedOrigins,
+        maxResultChars: this.mcpConfig.maxResultChars,
+        logger: this.logger,
+        resolveContext: (request) => resolveAgentMemoryMcpContext(
+          request,
+          (serviceId) => this.ensureMetadataService(serviceId),
+        ),
+        createCoreApi: (context) => new AgentMemoryCoreClient(
+          `http://127.0.0.1:${this.config.server.port}`,
+          this.config.server.apiKey,
+          context,
+        ),
+      });
+      return;
+    }
 
     // Apply CORS headers based on configured allow-list (empty → no headers).
     this.applyCorsHeaders(req, res);

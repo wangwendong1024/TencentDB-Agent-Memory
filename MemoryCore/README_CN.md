@@ -17,7 +17,8 @@ MemoryCore 独立运行，通过 HTTP Gateway 对外提供这些能力。OpenCla
 - **Knowledge 元信息登记**：登记知识源并维护其标识、类型、状态、关联关系和服务地址。
 - **资产元信息管理**：管理 User、Team、Agent、Task、Skill、Knowledge Asset，以及成员、归属和访问关系。
 - **Skill Memory**：支持 Skill 创建、版本、资源、搜索、路由和对话抽取。
-- **统一访问接口**：通过 HTTP API 和 TypeScript/Python SDK 为 Adapter 与应用提供能力。
+- ~~**统一访问接口**：通过 HTTP API 和 TypeScript/Python SDK 为 Adapter 与应用提供能力。~~
+- **统一访问接口**：通过 HTTP API、标准 MCP Streamable HTTP 和 TypeScript/Python SDK 为 Agent、Adapter 与应用提供能力。
 
 ## 架构
 
@@ -169,6 +170,29 @@ TDAI_MEMORY_INSTANCE_ID=default
 2. 构造 Prompt 前召回 L1/L2/L3。
 3. 将召回结果以有边界、可识别的上下文注入 Agent。
 
+### MCP Agent
+
+MemoryCore 提供可选的标准 Streamable HTTP 入口 `POST /mcp`。它覆盖 L0–L3 查询与非删除型写入；连接时用个人 `user_key` 鉴权，并固定绑定 Team、Agent、User、Session 和可选 Task，工具参数不能改写这些身份维度。
+
+```bash
+export TDAI_MCP_ENABLED=true
+export TDAI_MCP_ALLOWED_ORIGINS=""
+export TDAI_MCP_MAX_RESULT_CHARS=12000
+```
+
+MCP 客户端连接 `http://127.0.0.1:8420/mcp`，至少提供以下 Header：
+
+```text
+Authorization: Bearer <个人 sk-mem user_key>
+x-tdai-service-id: default
+x-tdai-team-id: <team-id>
+x-tdai-agent-id: <agent-id>
+x-tdai-session-id: <session-id>    # 可选；写 L0 时需由 Header 或工具参数提供
+x-tdai-task-id: <task-id>          # 可选；提供后会校验 Task-Agent 绑定
+```
+
+完整工具列表、权限模型、反向代理和客户端配置见 [MCP Agent 接入指南](../docs/MCP_AGENT_INTEGRATION_CN.md)。`MemoryKnowledge` 中原有的 `knowledge-mcp` 仍是 Knowledge 查询专用 stdio Server，两者可同时配置。
+
 ## API 范围
 
 | API | 用途 | 状态 |
@@ -181,6 +205,7 @@ TDAI_MEMORY_INSTANCE_ID=default
 | `/v3/skill/*` | Skill 管理、检索、版本、资源和抽取 | 稳定 |
 | `/v3/meta/*` | User、Team、Agent、Task、Asset 和权限关系 | 管理面 |
 | `/v3/knowledge/*` | 知识资产元数据登记 | 管理面 |
+| `/mcp` | Team/Agent/User 强绑定的 L0–L3 MCP 工具 | 可选，默认关闭 |
 | `/health` | 健康检查 | 公共 |
 
 v3 记忆数据面要求 `team_id`、`agent_id`、`user_id`，可以通过请求体或对应的 `x-tdai-*` Header 传入；`session_id` 可选，用于限定会话范围。
@@ -203,6 +228,9 @@ Gateway 按以下优先级加载配置：
 | `TDAI_GATEWAY_PORT` | `8420` | Gateway 端口 |
 | `TDAI_GATEWAY_API_KEY` | 未设置 | HTTP Bearer 鉴权；非回环监听必须设置 |
 | `TDAI_CORS_ORIGINS` | 空 | 允许的 Origin，逗号分隔 |
+| `TDAI_MCP_ENABLED` | `false` | 是否启用 `/mcp` Streamable HTTP 入口 |
+| `TDAI_MCP_ALLOWED_ORIGINS` | 空 | MCP 浏览器 Origin 白名单；原生客户端通常不发 Origin |
+| `TDAI_MCP_MAX_RESULT_CHARS` | `12000` | 单次 MCP 文本结果字符上限 |
 | `TDAI_DATA_DIR` | `~/.memory-tencentdb/memory-tdai` | 本地数据目录 |
 | `TDAI_LLM_API_KEY` | 空 | LLM API Key |
 | `TDAI_LLM_BASE_URL` | `https://api.openai.com/v1` | OpenAI-compatible API 地址 |

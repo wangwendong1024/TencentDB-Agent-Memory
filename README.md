@@ -257,12 +257,13 @@ PersonaMem tests whether an Agent can correctly understand and apply user inform
 - Wiki and CodeGraph are built asynchronously; allow some processing time before they reach `ready` status.
 - ~~CodeGraph currently prioritizes public HTTPS repositories; support for private repositories and SSH credentials is still being refined.~~ CodeGraph supports public HTTPS repositories and private `github.com` HTTPS repositories through a read-only token file. GitHub HTTPS defaults to HTTP/1.1 inside TLS for Clash/Nginx CONNECT compatibility while certificate verification stays enabled; SSH credentials remain unsupported.
 - The Hub supports manual asset binding; fully automated memory routing is still under iteration.
-- TencentDB Agent Memory currently supports OpenClaw, Hermes, Claude Code, CodeBuddy, and SDK integration; broader cross-framework migration is on the roadmap.
+- ~~TencentDB Agent Memory supports OpenClaw, Hermes, Claude Code, CodeBuddy, and SDK integration.~~ It now also provides MemoryCore Streamable HTTP MCP and Knowledge stdio MCP; broader cross-framework migration remains on the roadmap.
 
 ## Related Documentation
 
 - [Full Installation Guide](./INSTALL.md) (Memory Core + Hub + Proxy one-click deployment)
 - [Data Migration Tool (v2 → v3)](./MemoryCore/scripts/migrate-v2-to-v3/README.md) (if you're on an older release and want to migrate existing data)
+- [MCP Agent Integration](./docs/MCP_AGENT_INTEGRATION.md) (L0–L3 Chat Memory with Team/Agent/Session isolation)
 - [Knowledge OpenAPI](./MemoryKnowledge/openapi.yaml)
 - [Memory Hub Meta OpenAPI](./MemoryPanel/docs/api/meta-api.openapi.yaml)
 - [Contributing Guide](./CONTRIBUTING.md)

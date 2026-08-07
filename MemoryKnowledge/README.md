@@ -33,7 +33,7 @@ MemoryKnowledge/
 │   │   └── code/           # CodeGraph bridge
 │   ├── store/              # SQLite（Drizzle）+ 构建队列 + llm_binding
 │   ├── source-fetcher/     # Git 拉取
-│   ├── mcp/                # MCP stdio（转发到本机 HTTP API）
+│   ├── mcp/                # Knowledge 查询专用 MCP stdio（转发到本机 HTTP API）
 │   ├── db/                 # schema / client
 │   └── middleware/
 ├── docs/                   # 设计与 API 细节
@@ -118,11 +118,13 @@ GitHub HTTPS 拉取默认设置 `KNOWLEDGE_GIT_HTTP_VERSION=HTTP/1.1`。这仍�
 
 ```bash
 pnpm dev          # HTTP API（tsx 热更）
-pnpm dev:mcp      # MCP stdio（另开终端；需 HTTP 已起）
+pnpm dev:mcp      # Knowledge-only MCP stdio（另开终端；需 HTTP 已起）
 pnpm typecheck
 pnpm test
 pnpm build        # tsdown → dist/
 ```
+
+> 此处 `knowledge-mcp` 只提供 Wiki/CodeGraph 的 12 个只读查询工具。~~它不是完整 Agent Memory 的 MCP 入口。~~ L0–L3 Chat Memory 的远程 Agent 接入使用 MemoryCore 的 Streamable HTTP `/mcp`，见 [`docs/MCP_AGENT_INTEGRATION_CN.md`](../docs/MCP_AGENT_INTEGRATION_CN.md)。
 
 ## 可选：Langfuse
 

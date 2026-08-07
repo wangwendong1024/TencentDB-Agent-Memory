@@ -259,12 +259,13 @@ PersonaMem 检验 Agent 能否在长期交互后正确理解和运用用户信�
 - Wiki 和 CodeGraph 异步构建，需要等待一定时间处理才能 `ready`。
 - ~~CodeGraph 当前首先支持公开 HTTPS 仓库；私有仓库和 SSH 凭证接入仍在完善。~~ CodeGraph 已支持公开 HTTPS 仓库，以及通过只读 Token 文件访问 `github.com` 私有 HTTPS 仓库；GitHub HTTPS 默认在 TLS 内固定 HTTP/1.1，以兼容 Clash/Nginx CONNECT 链路，证书校验保持开启；SSH 凭证仍不支持。
 - Hub 已支持人工绑定资产；全自动记忆路由仍在迭代。
-- 当前提供 OpenClaw、Hermes、Claude Code、CodeBuddy 和 SDK 接入；更广泛的跨框架迁移仍在 Roadmap 中。
+- ~~当前提供 OpenClaw、Hermes、Claude Code、CodeBuddy 和 SDK 接入。~~ 当前还提供 MemoryCore Streamable HTTP MCP 与 Knowledge stdio MCP；更广泛的跨框架迁移仍在 Roadmap 中。
 
 ## 相关文档
 
 - [完整安装指南](./INSTALL_CN.md)（Memory Core + Hub + Proxy 一键部署）
 - [数据迁移工具（v2 → v3）](./MemoryCore/scripts/migrate-v2-to-v3/README_CN.md)（如果在用旧版并想迁移存量数据）
+- [MCP Agent 接入指南](./docs/MCP_AGENT_INTEGRATION_CN.md)（L0–L3 Chat Memory + Team/Agent/Session 隔离）
 - [Knowledge OpenAPI](./MemoryKnowledge/openapi.yaml)
 - [Memory Hub Meta OpenAPI](./MemoryPanel/docs/api/meta-api.openapi.yaml)
 - [贡献指南](./CONTRIBUTING_CN.md)

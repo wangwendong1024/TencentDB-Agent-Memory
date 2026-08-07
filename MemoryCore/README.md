@@ -17,7 +17,8 @@ MemoryCore runs independently and exposes these capabilities through an HTTP Gat
 - **Knowledge metadata registry**: registers knowledge sources and tracks their identifiers, types, status, associations, and service locations.
 - **Asset metadata management**: manages users, teams, Agents, tasks, Skills, knowledge assets, memberships, ownership, and access relationships.
 - **Skill Memory**: supports Skill creation, versions, resources, search, routing, and conversation-driven extraction.
-- **Unified access**: provides HTTP APIs and TypeScript/Python SDKs for adapters and applications.
+- ~~**Unified access**: provides HTTP APIs and TypeScript/Python SDKs for adapters and applications.~~
+- **Unified access**: provides HTTP APIs, standard MCP Streamable HTTP, and TypeScript/Python SDKs for Agents, adapters, and applications.
 
 ## Architecture
 
@@ -169,6 +170,29 @@ An adapter generally has three responsibilities:
 2. Recall L1/L2/L3 before constructing the next prompt.
 3. Inject recalled results into the Agent as bounded, clearly labeled context.
 
+### MCP Agents
+
+MemoryCore provides an optional standard Streamable HTTP endpoint at `POST /mcp`. It exposes L0–L3 reads and non-delete writes. Each connection authenticates with a personal `user_key` and is fixed to one Team, Agent, User, optional Session, and optional Task; tool arguments cannot replace those identity dimensions.
+
+```bash
+export TDAI_MCP_ENABLED=true
+export TDAI_MCP_ALLOWED_ORIGINS=""
+export TDAI_MCP_MAX_RESULT_CHARS=12000
+```
+
+Connect the MCP client to `http://127.0.0.1:8420/mcp` with these headers:
+
+```text
+Authorization: Bearer <personal sk-mem user_key>
+x-tdai-service-id: default
+x-tdai-team-id: <team-id>
+x-tdai-agent-id: <agent-id>
+x-tdai-session-id: <session-id>    # optional; required here or in the tool call for L0 writes
+x-tdai-task-id: <task-id>          # optional; validates the Task-Agent link when present
+```
+
+See the [MCP Agent integration guide](../docs/MCP_AGENT_INTEGRATION.md) for the complete tool, security, reverse-proxy, and client configuration. The existing `MemoryKnowledge` `knowledge-mcp` remains a separate Knowledge-only stdio server; both can be configured together.
+
 ## API surface
 
 | API | Purpose | Status |
@@ -181,6 +205,7 @@ An adapter generally has three responsibilities:
 | `/v3/skill/*` | Skill management, search, versions, resources, and extraction | Stable |
 | `/v3/meta/*` | User, Team, Agent, Task, Asset, and access relationships | Management plane |
 | `/v3/knowledge/*` | Knowledge asset metadata registration | Management plane |
+| `/mcp` | Team/Agent/User-bound L0–L3 MCP tools | Optional, disabled by default |
 | `/health` | Health check | Public |
 
 The v3 memory data plane requires `team_id`, `agent_id`, and `user_id`. Supply them in the request body or the corresponding `x-tdai-*` headers. `session_id` is optional and narrows operations to a session when provided.
@@ -203,6 +228,9 @@ Environment variables override file configuration. Common settings:
 | `TDAI_GATEWAY_PORT` | `8420` | Gateway port |
 | `TDAI_GATEWAY_API_KEY` | Unset | HTTP Bearer authentication; required for non-loopback binding |
 | `TDAI_CORS_ORIGINS` | Empty | Comma-separated allowed origins |
+| `TDAI_MCP_ENABLED` | `false` | Enable the `/mcp` Streamable HTTP endpoint |
+| `TDAI_MCP_ALLOWED_ORIGINS` | Empty | Browser Origin allow-list; native clients normally omit Origin |
+| `TDAI_MCP_MAX_RESULT_CHARS` | `12000` | Text result character limit per MCP tool call |
 | `TDAI_DATA_DIR` | `~/.memory-tencentdb/memory-tdai` | Local data directory |
 | `TDAI_LLM_API_KEY` | Empty | LLM API key |
 | `TDAI_LLM_BASE_URL` | `https://api.openai.com/v1` | OpenAI-compatible API URL |

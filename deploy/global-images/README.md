@@ -134,6 +134,23 @@ proxy 接到用户请求后转发到这组端点。
 
 任意组件缺失时脚本会 `warn` 提醒但不阻塞。
 
+## MCP Agent 接入
+
+~~现有 `MemoryKnowledge` MCP 只覆盖 Wiki/CodeGraph 查询。~~ 当前源码的
+MemoryCore 还提供 `/mcp` Streamable HTTP，覆盖 Team/Agent/User 强隔离的
+L0–L3 读写。先从当前 `MemoryCore/Dockerfile` 构建镜像并在 `.env` 设置
+`MEMORY_CORE_IMAGE`，再显式启用：
+
+```bash
+TDAI_MCP_ENABLED=true
+TDAI_MCP_ALLOWED_ORIGINS=
+TDAI_MCP_MAX_RESULT_CHARS=12000
+```
+
+随后重跑 `./start-memory-core.sh`。原生 MCP 客户端通常没有 Origin；浏览器
+客户端必须配置精确 Origin 白名单。完整 Header、工具和 Nginx 示例见
+[`docs/MCP_AGENT_INTEGRATION_CN.md`](../../docs/MCP_AGENT_INTEGRATION_CN.md)。
+
 ## 数据持久化
 
 - `tdai-memory-core-data`（named volume）→ memory-core 的 SQLite / 记忆数据

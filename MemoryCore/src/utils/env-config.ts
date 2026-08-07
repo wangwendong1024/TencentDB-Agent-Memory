@@ -161,3 +161,29 @@ export function resolveV3StrictIsolation(): boolean {
   const raw = (ENV.V3_STRICT_ISOLATION ?? "").trim().toLowerCase();
   return raw === "1" || raw === "true" || raw === "on" || raw === "yes";
 }
+
+export interface McpGatewayEnvConfig {
+  enabled: boolean;
+  allowedOrigins: string[];
+  maxResultChars: number;
+}
+
+/**
+ * Resolve the optional remote MCP endpoint configuration.
+ *
+ * The endpoint stays disabled unless `TDAI_MCP_ENABLED` is explicitly true.
+ * Browser callers that send an Origin header must match the comma-separated
+ * `TDAI_MCP_ALLOWED_ORIGINS` list. Non-browser MCP clients normally omit Origin.
+ */
+export function resolveMcpGatewayConfig(): McpGatewayEnvConfig {
+  const enabledRaw = (ENV.TDAI_MCP_ENABLED ?? "").trim().toLowerCase();
+  const maxRaw = Number.parseInt(ENV.TDAI_MCP_MAX_RESULT_CHARS ?? "", 10);
+  return {
+    enabled: enabledRaw === "1" || enabledRaw === "true" || enabledRaw === "on" || enabledRaw === "yes",
+    allowedOrigins: (ENV.TDAI_MCP_ALLOWED_ORIGINS ?? "")
+      .split(",")
+      .map((value) => value.trim())
+      .filter(Boolean),
+    maxResultChars: Number.isFinite(maxRaw) && maxRaw >= 1_000 ? maxRaw : 12_000,
+  };
+}
