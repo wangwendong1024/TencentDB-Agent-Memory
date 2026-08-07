@@ -1,4 +1,22 @@
-# DreamList Ubuntu Compose Deployment
+# DreamList Compose Deployment
+
+~~This directory only documented the Ubuntu deployment path.~~
+The macOS Docker Desktop path now uses `docker-compose.macos.yml`,
+`macos.env.example`, and `deploy-macos.sh`. All persistent mounts stay below
+the repository root. See `../docs/MCP_MACOS_DOCKER_COMPOSE_CN.md`.
+
+~~The Proxy configuration generator could finish as a one-shot container.~~
+On macOS, `tdai-proxy-config-init` is a persistent configuration keeper with
+`restart: unless-stopped`. It atomically creates and continuously verifies the
+shared Proxy configuration, and the Proxy waits for its healthy status.
+
+Windows clients now install `install-windows-mcp-tunnel.ps1` once. The tunnel
+runs as a current-user Scheduled Task. ~~It relied only on Task Scheduler's
+restart-on-failure policy.~~ It now combines logon and one-minute watchdog
+triggers with `MultipleInstances=IgnoreNew`, and gives every IDE a stable
+loopback MCP URL without recurring shell commands. Use `-Status`
+to inspect it, rerun the install command to update or repair it, and use
+`-Uninstall` to remove only the named tunnel task and local state.
 
 This directory deploys the Team Memory stack:
 

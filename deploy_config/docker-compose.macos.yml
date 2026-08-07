@@ -1,0 +1,57 @@
+services:
+  memory-core:
+    volumes:
+      - type: bind
+        source: ${TDAI_DEPLOY_ROOT:?TDAI_DEPLOY_ROOT is required}/runtime/data/memory-core
+        target: /data/tdai-memory
+      - type: bind
+        source: ${TDAI_DEPLOY_ROOT:?TDAI_DEPLOY_ROOT is required}/deploy_config/config/tdai-gateway.yaml
+        target: /data/config/tdai-gateway.yaml
+        read_only: true
+
+  memory-hub:
+    volumes:
+      - type: bind
+        source: ${TDAI_DEPLOY_ROOT:?TDAI_DEPLOY_ROOT is required}/runtime/data/memory-hub
+        target: /data/knowledge
+      - type: bind
+        source: ${TDAI_DEPLOY_ROOT:?TDAI_DEPLOY_ROOT is required}/runtime/secrets/github-token
+        target: /run/secrets/github-token
+        read_only: true
+
+  proxy-config-init:
+    restart: unless-stopped
+    entrypoint:
+      - node
+      - /opt/tdai/proxy-config-keeper.cjs
+    command: []
+    stop_grace_period: 10s
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - test -s /generated/config.yaml || exit 1
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    volumes:
+      - type: bind
+        source: ${TDAI_DEPLOY_ROOT:?TDAI_DEPLOY_ROOT is required}/runtime/proxy-config
+        target: /generated
+      - type: bind
+        source: ${TDAI_DEPLOY_ROOT:?TDAI_DEPLOY_ROOT is required}/deploy_config/proxy-config-keeper.cjs
+        target: /opt/tdai/proxy-config-keeper.cjs
+        read_only: true
+
+  proxy:
+    depends_on:
+      proxy-config-init:
+        condition: service_healthy
+    volumes:
+      - type: bind
+        source: ${TDAI_DEPLOY_ROOT:?TDAI_DEPLOY_ROOT is required}/runtime/proxy-config
+        target: /data-config
+        read_only: true
+      - type: bind
+        source: ${TDAI_DEPLOY_ROOT:?TDAI_DEPLOY_ROOT is required}/runtime/data/memory-proxy
+        target: /data/tdai-memory-proxy
