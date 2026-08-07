@@ -6,11 +6,12 @@
  * 安全防护（002 §4-5）：
  *   - R1 git hooks：clone/fetch 本就不拉取远端 .git/hooks（hooks 为本地态），故不额外
  *     配置 core.hooksPath（加固版 git 会拒绝该配置，需 allowUnsafeHooksPath）。
- *   - R2 SSRF：只允许 HTTPS + 内网/环回地址黑名单（对齐项目 security_rules）。
- *   - R3 私有 GitHub：凭据只从 root-only token 文件读取，并由 host-scoped AskPass
- *     在 git 子进程请求 github.com 凭据时提供；token 不进入 repo URL、命令参数或日志。
- *   - R4 代理兼容：HTTPS 拉取默认强制 Git/cURL 使用 HTTP/1.1，规避部分
- *     Clash/Nginx CONNECT 链路拒绝 HTTP/2；TLS 和证书校验保持开启。
+ *   - R2 SSRF：只允许 HTTP(S) + 内网/环回地址黑名单（对齐项目 security_rules）。
+ *   - R3 私有 HTTP(S) Git：凭据只从 root-only token 文件读取，并由 host-scoped
+ *     AskPass 在 git 子进程请求已配置的精确 host 时提供；token 不进入 repo URL、
+ *     命令参数或日志。github.com 的既有专用配置保持兼容。
+ *   - R4 代理兼容：HTTP(S) 拉取默认强制 Git/cURL 使用 HTTP/1.1；可为 Git 子进程
+ *     单独配置无凭据 HTTP proxy，不影响 Memory Hub 的内部 HTTP 调用。
  *   - Bug 修复（方案 A）：增量 sync 的 git clean 排除 .codegraph/，避免删掉 codegraph 索引库。
  */
 
@@ -53,15 +54,34 @@ export type GitHttpVersion = "HTTP/1.1" | "HTTP/2" | "auto";
  */
 export function gitHttpConfigFromEnv(env: NodeJS.ProcessEnv = process.env): string[] {
   const raw = env.KNOWLEDGE_GIT_HTTP_VERSION?.trim() || "HTTP/1.1";
-  if (raw.toLowerCase() === "auto") return [];
-
-  const version = raw.toUpperCase();
-  if (version !== "HTTP/1.1" && version !== "HTTP/2") {
-    throw new Error(
-      "KNOWLEDGE_GIT_HTTP_VERSION must be HTTP/1.1, HTTP/2, or auto",
-    );
+  const config: string[] = [];
+  if (raw.toLowerCase() !== "auto") {
+    const version = raw.toUpperCase();
+    if (version !== "HTTP/1.1" && version !== "HTTP/2") {
+      throw new Error(
+        "KNOWLEDGE_GIT_HTTP_VERSION must be HTTP/1.1, HTTP/2, or auto",
+      );
+    }
+    config.push(`http.version=${version}`);
   }
-  return [`http.version=${version}`];
+
+  const proxy = env.KNOWLEDGE_GIT_HTTP_PROXY?.trim();
+  if (proxy) {
+    let parsed: URL;
+    try {
+      parsed = new URL(proxy);
+    } catch {
+      throw new Error("KNOWLEDGE_GIT_HTTP_PROXY must be a valid http:// URL");
+    }
+    if (parsed.protocol !== "http:" || parsed.username || parsed.password) {
+      throw new Error(
+        "KNOWLEDGE_GIT_HTTP_PROXY must use http:// and must not contain credentials",
+      );
+    }
+    config.push(`http.proxy=${proxy}`);
+  }
+
+  return config;
 }
 
 /**
@@ -70,25 +90,38 @@ export function gitHttpConfigFromEnv(env: NodeJS.ProcessEnv = process.env): stri
  * 这里只向进程环境注入文件路径和 AskPass 路径，不读取、更不复制 token 真值。
  * AskPass 自身还会校验 prompt 中的 host，避免把 GitHub token 发给任意 HTTPS 仓库。
  */
-export function configureGitHubTokenAuthentication(
+export function configureGitTokenAuthentication(
   env: NodeJS.ProcessEnv = process.env,
   cwd: string = process.cwd(),
 ): boolean {
-  const configuredTokenFile = env.KNOWLEDGE_GITHUB_TOKEN_FILE?.trim();
-  if (!configuredTokenFile) return false;
+  const configuredGitHubTokenFile = env.KNOWLEDGE_GITHUB_TOKEN_FILE?.trim();
+  const configuredHttpTokenFile = env.KNOWLEDGE_GIT_HTTP_TOKEN_FILE?.trim();
+  const configuredHttpAuthHost = env.KNOWLEDGE_GIT_HTTP_AUTH_HOST?.trim();
 
-  const tokenFile = resolve(cwd, configuredTokenFile);
+  if (!configuredGitHubTokenFile && !configuredHttpTokenFile && !configuredHttpAuthHost) {
+    return false;
+  }
+  if (Boolean(configuredHttpTokenFile) !== Boolean(configuredHttpAuthHost)) {
+    throw new Error(
+      "generic Git HTTP authentication requires both KNOWLEDGE_GIT_HTTP_TOKEN_FILE and KNOWLEDGE_GIT_HTTP_AUTH_HOST",
+    );
+  }
+
   const askPassFile = resolve(
     cwd,
     env.KNOWLEDGE_GITHUB_ASKPASS_FILE?.trim() || "bin/github-askpass.mjs",
   );
 
   try {
-    const tokenStat = statSync(tokenFile);
-    if (!tokenStat.isFile() || tokenStat.size === 0) {
-      throw new Error("token file must be a non-empty regular file");
+    for (const configuredTokenFile of [configuredGitHubTokenFile, configuredHttpTokenFile]) {
+      if (!configuredTokenFile) continue;
+      const tokenFile = resolve(cwd, configuredTokenFile);
+      const tokenStat = statSync(tokenFile);
+      if (!tokenStat.isFile() || tokenStat.size === 0) {
+        throw new Error("token file must be a non-empty regular file");
+      }
+      accessSync(tokenFile, constants.R_OK);
     }
-    accessSync(tokenFile, constants.R_OK);
 
     const askPassStat = statSync(askPassFile);
     if (!askPassStat.isFile()) {
@@ -97,19 +130,43 @@ export function configureGitHubTokenAuthentication(
     accessSync(askPassFile, constants.R_OK | constants.X_OK);
   } catch (cause) {
     throw new Error(
-      `GitHub token authentication is configured but unavailable (token_file=${tokenFile}, askpass=${askPassFile})`,
+      `Git token authentication is configured but unavailable (askpass=${askPassFile})`,
       { cause },
     );
   }
 
-  env.KNOWLEDGE_GITHUB_TOKEN_FILE = tokenFile;
-  env.KNOWLEDGE_GITHUB_USERNAME = env.KNOWLEDGE_GITHUB_USERNAME?.trim() || "x-access-token";
+  if (configuredGitHubTokenFile) {
+    env.KNOWLEDGE_GITHUB_TOKEN_FILE = resolve(cwd, configuredGitHubTokenFile);
+    env.KNOWLEDGE_GITHUB_USERNAME = env.KNOWLEDGE_GITHUB_USERNAME?.trim() || "x-access-token";
+  }
+  if (configuredHttpTokenFile && configuredHttpAuthHost) {
+    let parsedHost: URL;
+    try {
+      parsedHost = new URL(`http://${configuredHttpAuthHost}`);
+    } catch {
+      throw new Error("KNOWLEDGE_GIT_HTTP_AUTH_HOST must be an exact host or host:port");
+    }
+    if (
+      parsedHost.host.toLowerCase() !== configuredHttpAuthHost.toLowerCase()
+      || parsedHost.pathname !== "/"
+      || parsedHost.username
+      || parsedHost.password
+    ) {
+      throw new Error("KNOWLEDGE_GIT_HTTP_AUTH_HOST must be an exact host or host:port");
+    }
+    env.KNOWLEDGE_GIT_HTTP_TOKEN_FILE = resolve(cwd, configuredHttpTokenFile);
+    env.KNOWLEDGE_GIT_HTTP_AUTH_HOST = parsedHost.host.toLowerCase();
+    env.KNOWLEDGE_GIT_HTTP_USERNAME = env.KNOWLEDGE_GIT_HTTP_USERNAME?.trim() || "oauth2";
+  }
   env.GIT_ASKPASS = askPassFile;
   env.GIT_TERMINAL_PROMPT = "0";
   // AskPass 需要稳定的英文 Username/Password prompt 才能做最小权限响应。
   env.LC_ALL = "C";
   return true;
 }
+
+/** Backward-compatible export for existing callers and tests. */
+export const configureGitHubTokenAuthentication = configureGitTokenAuthentication;
 
 export interface GitSourceFetcherOptions {
   /**
@@ -122,7 +179,7 @@ export interface GitSourceFetcherOptions {
 export class GitSourceFetcher implements ISourceFetcher {
   readonly supportedType: SourceType = "git";
 
-  /** SSRF 私网黑名单校验开关（https-only 协议校验始终生效，不受此开关影响）。 */
+  /** SSRF 私网黑名单校验开关（HTTP(S)-only 协议校验始终生效，不受此开关影响）。 */
   private readonly ssrfCheck: boolean;
 
   /** 传给 simple-git 的 command-scoped `git -c ...` 配置。 */
@@ -131,19 +188,28 @@ export class GitSourceFetcher implements ISourceFetcher {
   constructor(opts?: GitSourceFetcherOptions) {
     this.ssrfCheck = opts?.ssrfCheck ?? ssrfCheckEnabledFromEnv();
     this.gitCommandConfig = gitHttpConfigFromEnv();
-    configureGitHubTokenAuthentication();
+    configureGitTokenAuthentication();
   }
 
   validate(sourceUrl: string): void {
-    // 仅允许 HTTPS。私有 github.com 仓库可通过 KNOWLEDGE_GITHUB_TOKEN_FILE 鉴权；
-    // SSH 仍不支持，避免把宿主机私钥暴露给 Knowledge Service。
-    if (!sourceUrl.startsWith("https://")) {
-      throw new Error("only HTTPS repositories are supported; SSH repositories are not supported");
+    // 允许公开 HTTP(S)。私有仓库通过精确 host 限定的 token 文件 + AskPass 鉴权；
+    // SSH 不支持，避免把宿主机私钥暴露给 KS。
+    if (!/^https?:\/\//i.test(sourceUrl)) {
+      throw new Error(
+        "only HTTP(S) repositories are supported; SSH repositories are not supported",
+      );
     }
-    const host = this.extractHost(sourceUrl);
-    if (!host) {
-      throw new Error(`invalid repo_url: cannot parse host from ${sourceUrl}`);
+    let parsed: URL;
+    try {
+      parsed = new URL(sourceUrl);
+    } catch {
+      throw new Error("invalid repo_url: cannot parse HTTP(S) URL");
     }
+    if (parsed.username || parsed.password) {
+      throw new Error("repo_url must not contain embedded credentials");
+    }
+    const host = parsed.hostname;
+    if (!host) throw new Error("invalid repo_url: URL host is required");
     // R2: SSRF 防护 —— 禁止指向内网 / 环回地址（可经 KNOWLEDGE_SSRF_CHECK=off 关闭）。
     if (this.ssrfCheck && this.isPrivateAddress(host)) {
       throw new Error(`repo_url must not point to private/loopback address: ${host}`);
@@ -185,17 +251,9 @@ export class GitSourceFetcher implements ISourceFetcher {
     }
   }
 
-  private extractHost(url: string): string {
-    try {
-      return new URL(url).hostname;
-    } catch {
-      return "";
-    }
-  }
-
   /**
    * 每个 Git 子进程都显式带上 `-c http.version=...`，避免依赖宿主机全局配置。
-   * fetch/sync 已通过 validate() 保证远端 URL 为 HTTPS。
+   * fetch/sync 已通过 validate() 保证远端 URL 为 HTTP(S)。
    */
   private git(baseDir?: string) {
     return simpleGit({

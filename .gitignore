@@ -129,3 +129,6 @@ data/tdai-memory.db
 coverage/
 **/coverage/
 /.idea/
+
+# Local Codex project skills
+/.codex/skills/

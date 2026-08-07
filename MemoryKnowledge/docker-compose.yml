@@ -23,8 +23,16 @@ services:
       # 私有 GitHub 仓库可设置容器内 token 文件路径；同时用 compose override
       # 把宿主机 0600 token 文件只读挂载到该路径。留空时不启用认证。
       KNOWLEDGE_GITHUB_TOKEN_FILE: ${KNOWLEDGE_GITHUB_TOKEN_FILE:-}
+      # 通用私有 HTTP(S) Git 使用 exact-host-scoped AskPass；token 仍须只读挂载。
+      KNOWLEDGE_GIT_HTTP_TOKEN_FILE: ${KNOWLEDGE_GIT_HTTP_TOKEN_FILE:-}
+      KNOWLEDGE_GIT_HTTP_AUTH_HOST: ${KNOWLEDGE_GIT_HTTP_AUTH_HOST:-}
+      KNOWLEDGE_GIT_HTTP_USERNAME: ${KNOWLEDGE_GIT_HTTP_USERNAME:-oauth2}
       # HTTPS/TLS 保持开启；固定 HTTP/1.1 可规避部分代理链路的 HTTP/2 拒绝。
       KNOWLEDGE_GIT_HTTP_VERSION: ${KNOWLEDGE_GIT_HTTP_VERSION:-HTTP/1.1}
+      # 只作用于 Git 命令，不把 Hub 内部 HTTP 数据面送入代理。
+      KNOWLEDGE_GIT_HTTP_PROXY: ${KNOWLEDGE_GIT_HTTP_PROXY:-}
+      # 公网 HTTP(S) 默认可用；可信内网仓库需显式设为 off 后重启。
+      KNOWLEDGE_SSRF_CHECK: ${KNOWLEDGE_SSRF_CHECK:-on}
       # 仅为 HTTPS 出站设置代理，内部 HTTP 服务调用不经过代理。
       HTTPS_PROXY: ${KNOWLEDGE_HTTPS_PROXY:-}
     restart: unless-stopped

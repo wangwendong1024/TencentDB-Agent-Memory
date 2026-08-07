@@ -257,7 +257,7 @@ PersonaMem 检验 Agent 能否在长期交互后正确理解和运用用户信�
 ## 注意事项
 
 - Wiki 和 CodeGraph 异步构建，需要等待一定时间处理才能 `ready`。
-- ~~CodeGraph 当前首先支持公开 HTTPS 仓库；私有仓库和 SSH 凭证接入仍在完善。~~ CodeGraph 已支持公开 HTTPS 仓库，以及通过只读 Token 文件访问 `github.com` 私有 HTTPS 仓库；GitHub HTTPS 默认在 TLS 内固定 HTTP/1.1，以兼容 Clash/Nginx CONNECT 链路，证书校验保持开启；SSH 凭证仍不支持。
+- ~~CodeGraph 当前首先支持公开 HTTPS 仓库；私有仓库和 SSH 凭证接入仍在完善。~~ CodeGraph 已支持公开 HTTP(S) 仓库、通过只读 Token 文件访问 `github.com` 私有 HTTPS 仓库，以及通过“精确 host 限定 + 只读 Token 文件”访问可信私有 HTTP(S) Git；明文 HTTP 仅建议用于可信网络，私网/环回地址默认仍受 SSRF 防护；可为 Git 子进程单独设置无凭据代理以处理 Docker 宿主机回环路由；SSH 和 URL 内嵌凭据仍不支持。
 - Hub 已支持人工绑定资产；全自动记忆路由仍在迭代。
 - ~~当前提供 OpenClaw、Hermes、Claude Code、CodeBuddy 和 SDK 接入。~~ 当前还提供 MemoryCore Streamable HTTP MCP 与 Knowledge stdio MCP；更广泛的跨框架迁移仍在 Roadmap 中。
 

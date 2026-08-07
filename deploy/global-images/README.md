@@ -172,11 +172,15 @@ chmod 600 ./secrets/github-token
 printf '%s\n' "KNOWLEDGE_GITHUB_TOKEN_PATH=$PWD/secrets/github-token" >> .env
 ```
 
-`start-memory-hub.sh` 会只读挂载该文件。Token 不写入 repo URL、Docker 环境真值或 Git 命令参数；建议只给目标仓库 `Contents: Read`。未配置时公开 HTTPS 仓库行为不变。
+`start-memory-hub.sh` 会只读挂载该文件。Token 不写入 repo URL、Docker 环境真值或 Git 命令参数；建议只给目标仓库只读权限。~~未配置时仅公开 HTTPS 仓库行为不变。~~ 未配置 Token 时仍可同步公开 HTTP(S) 仓库；通用私有 HTTP(S) Git 可通过 `KNOWLEDGE_GIT_HTTP_TOKEN_PATH`、精确的 `KNOWLEDGE_GIT_HTTP_AUTH_HOST=<host[:port]>` 和可选用户名接入，AskPass 不会向其他 host 返回凭据。
 
 Git 拉取默认设置 `KNOWLEDGE_GIT_HTTP_VERSION=HTTP/1.1`：GitHub URL 仍是 HTTPS，TLS 与证书校验不变，只禁用容易被部分 Clash/Nginx CONNECT 链路拒绝的 HTTP/2 协商。`HTTPS_PROXY` 指向 HTTP CONNECT 代理时应写成 `http://<proxy-host>:<port>`。需要自动协商可在 `.env` 改为 `auto`。
 
 如需走宿主机 Nginx/Clash，在 `.env` 设置 `KNOWLEDGE_HTTPS_PROXY=http://host.docker.internal:7897`。启动脚本只把它传给 Hub 的 `HTTPS_PROXY`，内部 HTTP 数据面保持直连。
+
+Docker 无法回连宿主机暴露的 HTTP Git 服务时，可设置 `KNOWLEDGE_GIT_HTTP_PROXY=http://host.docker.internal:<port>`。它只生成 command-scoped Git `http.proxy` 配置，不会代理 Hub 内部 HTTP 数据面；含用户名或密码的代理 URL 会被拒绝。
+
+公网 HTTP(S) 仓库默认可用，但 `KNOWLEDGE_SSRF_CHECK=on` 会继续阻止私网、环回和 link-local 地址。仅完全可信的内网仓库可在 `.env` 设置 `KNOWLEDGE_SSRF_CHECK=off` 并重启 `memory-hub`；明文 HTTP 没有 TLS，且该开关不会开放 SSH 或 URL 内凭据。
 
 如需分钟级自动拉取，在 `.env` 设置 `KNOWLEDGE_AUTO_SYNC_ENABLED=true` 和
 `KNOWLEDGE_AUTO_SYNC_SCAN_INTERVAL_MIN=1`。这是近实时轮询，不是 GitHub webhook；

@@ -1,8 +1,9 @@
 /**
- * Git URL 归一化 — 将 SSH/HTTPS/裸路径统一为 host/namespace/project 形式。
+ * Git URL 归一化 — 将 SSH/HTTP(S)/裸路径统一为 host/namespace/project 形式。
  *
  * 示例：
  *   git@gitlab.example.com:namespace/project/repo.git      → gitlab.example.com/namespace/project/repo
+ *   http://gitlab.example.com/namespace/project/repo.git   → gitlab.example.com/namespace/project/repo
  *   https://gitlab.example.com/namespace/project/repo.git  → gitlab.example.com/namespace/project/repo
  *   gitlab.example.com/namespace/project/repo              → gitlab.example.com/namespace/project/repo (pass-through)
  */
@@ -22,7 +23,7 @@ export function normalizeRepoUrl(input: string): string {
     return `${host}/${path.replace(/\.git$/, "")}`;
   }
 
-  // HTTPS: https://host/path.git
+  // HTTP(S): http(s)://host/path.git
   const httpsMatch = input.match(/^https?:\/\/([^/]+)\/(.+?)(?:\.git)?$/);
   if (httpsMatch) {
     host = httpsMatch[1];

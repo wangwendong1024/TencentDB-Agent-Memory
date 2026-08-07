@@ -255,7 +255,7 @@ PersonaMem tests whether an Agent can correctly understand and apply user inform
 ## Notes
 
 - Wiki and CodeGraph are built asynchronously; allow some processing time before they reach `ready` status.
-- ~~CodeGraph currently prioritizes public HTTPS repositories; support for private repositories and SSH credentials is still being refined.~~ CodeGraph supports public HTTPS repositories and private `github.com` HTTPS repositories through a read-only token file. GitHub HTTPS defaults to HTTP/1.1 inside TLS for Clash/Nginx CONNECT compatibility while certificate verification stays enabled; SSH credentials remain unsupported.
+- ~~CodeGraph currently prioritizes public HTTPS repositories; support for private repositories and SSH credentials is still being refined.~~ CodeGraph supports public HTTP(S) repositories, private `github.com` HTTPS repositories, and trusted private HTTP(S) Git hosts through an exact-host-scoped read-only token file. Plain HTTP is intended only for trusted networks, while private and loopback targets remain SSRF-blocked by default. A credential-free proxy can be scoped to Git subprocesses for Docker host routing; SSH credentials and credentials embedded in URLs remain unsupported.
 - The Hub supports manual asset binding; fully automated memory routing is still under iteration.
 - ~~TencentDB Agent Memory supports OpenClaw, Hermes, Claude Code, CodeBuddy, and SDK integration.~~ It now also provides MemoryCore Streamable HTTP MCP and Knowledge stdio MCP; broader cross-framework migration remains on the roadmap.
 

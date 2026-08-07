@@ -86,9 +86,10 @@ KNOWLEDGE_SERVICE_URL=http://127.0.0.1:8421
 `LLM_MODE=proxy`（默认）：Wiki 用 Panel 按 `x-tdai-service-id` 推送的 `llm_binding`，本地不必起 Proxy。  
 `LLM_MODE=custom`：在 `.env` 设 `LLM_API_KEY` / `LLM_BASE_URL`（及可选 `LLM_PROTOCOL=anthropic`）。
 
-## 私有 GitHub 仓库
+## 私有 HTTP(S) Git 仓库
 
-CodeGraph 支持公开 HTTPS 仓库，以及使用 fine-grained PAT 的 `github.com` 私有 HTTPS 仓库。SSH 仓库仍不支持。
+~~CodeGraph 支持公开 HTTPS 仓库，以及使用 fine-grained PAT 的 `github.com` 私有 HTTPS 仓库。~~
+CodeGraph 现支持公开 HTTP(S) 仓库、使用 fine-grained PAT 的 `github.com` 私有 HTTPS 仓库，以及通过精确 host 限定凭据的可信私有 HTTP(S) Git。SSH 仓库仍不支持。公开 HTTP 不提供传输加密，只建议用于可信网络；私网/环回仓库默认由 SSRF 防护拦截。
 
 Token 只从文件读取，不要写进仓库 URL 或 `.env` 真值：
 
@@ -108,11 +109,15 @@ chmod 600 ./secrets/github-token
 -e KNOWLEDGE_GITHUB_TOKEN_FILE=/run/secrets/github-token
 ```
 
-镜像内 AskPass 只会对 `github.com` 返回凭据；Token 不进入 repo URL、Git 命令参数或 CodeGraph 数据库。建议 PAT 仅授权目标仓库的 `Contents: Read`。
+~~镜像内 AskPass 只会对 `github.com` 返回凭据。~~ GitHub 专用凭据仍只响应 `github.com`；通用凭据只响应显式配置的精确 host。Token 不进入 repo URL、Git 命令参数或 CodeGraph 数据库。建议 PAT 仅授权目标仓库的只读权限。
 
-GitHub HTTPS 拉取默认设置 `KNOWLEDGE_GIT_HTTP_VERSION=HTTP/1.1`。这仍然是 HTTPS：TLS 与证书校验都保持开启，只把 TLS 隧道内的 HTTP 协议固定为 1.1，以规避部分 Clash/Nginx HTTP CONNECT 链路拒绝 HTTP/2。需要恢复 Git/cURL 自动协商时设为 `auto`；也可显式设为 `HTTP/2`。不要用 `http://github.com/...`，也不要关闭 `http.sslVerify`。
+通用私有 Git 使用单独的 0600 Token 文件，并同时设置 `KNOWLEDGE_GIT_HTTP_TOKEN_FILE`、`KNOWLEDGE_GIT_HTTP_AUTH_HOST=<host[:port]>` 和可选的 `KNOWLEDGE_GIT_HTTP_USERNAME`（默认 `oauth2`）。AskPass 只在请求的 host 与配置完全一致时返回该凭据；不要在 host 配置中加入 scheme、路径或用户信息。
 
-容器需要经宿主机 Nginx/Clash 出站时，在 Compose 中把 `KNOWLEDGE_HTTPS_PROXY=http://host.docker.internal:7897` 映射为容器的 `HTTPS_PROXY`。代理 URL 使用 `http://` 表示先建立 HTTP CONNECT 隧道；仓库 URL 仍是 `https://github.com/...`，TLS 校验不会关闭。只设置 `HTTPS_PROXY`，不会把 Memory Core 等内部 HTTP 调用送进代理。
+GitHub HTTPS 拉取默认设置 `KNOWLEDGE_GIT_HTTP_VERSION=HTTP/1.1`。这仍然是 HTTPS：TLS 与证书校验都保持开启，只把 TLS 隧道内的 HTTP 协议固定为 1.1，以规避部分 Clash/Nginx HTTP CONNECT 链路拒绝 HTTP/2。需要恢复 Git/cURL 自动协商时设为 `auto`；也可显式设为 `HTTP/2`。私有 GitHub 不要改用 `http://github.com/...`，也不要关闭 `http.sslVerify`。
+
+默认 `KNOWLEDGE_SSRF_CHECK=on`，因此 `127.0.0.1`、`localhost`、RFC1918 私网和 link-local HTTP(S) 仓库仍会被拒绝。仅在完全可信的内网部署中，可显式设置 `KNOWLEDGE_SSRF_CHECK=off` 后重启 Knowledge Service；该开关不会开放 SSH，也不会为 HTTP URL 提供凭据。
+
+容器需要经宿主机 Nginx/Clash 出站时，可设置 `KNOWLEDGE_GIT_HTTP_PROXY=http://host.docker.internal:<port>`；它通过 command-scoped `git -c http.proxy=...` 只作用于 Git 子进程，不会把 Memory Core 等内部 HTTP 调用送进代理。既有 `KNOWLEDGE_HTTPS_PROXY` 仍可用于 GitHub HTTPS 的 HTTP CONNECT 路径。
 
 ## 常用命令
 

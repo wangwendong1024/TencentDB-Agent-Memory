@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  configureGitTokenAuthentication,
   configureGitHubTokenAuthentication,
   gitHttpConfigFromEnv,
   GitSourceFetcher,
@@ -61,8 +62,36 @@ describe("configureGitHubTokenAuthentication", () => {
     };
 
     expect(() => configureGitHubTokenAuthentication(env, root)).toThrow(
-      "GitHub token authentication is configured but unavailable",
+      "Git token authentication is configured but unavailable",
     );
+  });
+});
+
+describe("configureGitTokenAuthentication", () => {
+  it("configures generic HTTP auth only when token file and exact host are both present", () => {
+    const { root } = tempFixture();
+    const env: NodeJS.ProcessEnv = {
+      KNOWLEDGE_GIT_HTTP_TOKEN_FILE: "github-token",
+      KNOWLEDGE_GIT_HTTP_AUTH_HOST: "git.internal.example:18085",
+      KNOWLEDGE_GITHUB_ASKPASS_FILE: "github-askpass.mjs",
+    };
+
+    expect(configureGitTokenAuthentication(env, root)).toBe(true);
+    expect(env.KNOWLEDGE_GIT_HTTP_TOKEN_FILE).toBe(join(root, "github-token"));
+    expect(env.KNOWLEDGE_GIT_HTTP_AUTH_HOST).toBe("git.internal.example:18085");
+    expect(env.KNOWLEDGE_GIT_HTTP_USERNAME).toBe("oauth2");
+  });
+
+  it("rejects incomplete or path-bearing generic auth scopes", () => {
+    const { root } = tempFixture();
+    expect(() => configureGitTokenAuthentication({
+      KNOWLEDGE_GIT_HTTP_TOKEN_FILE: "github-token",
+    }, root)).toThrow("requires both");
+    expect(() => configureGitTokenAuthentication({
+      KNOWLEDGE_GIT_HTTP_TOKEN_FILE: "github-token",
+      KNOWLEDGE_GIT_HTTP_AUTH_HOST: "git.internal.example/group",
+      KNOWLEDGE_GITHUB_ASKPASS_FILE: "github-askpass.mjs",
+    }, root)).toThrow("must be an exact host or host:port");
   });
 });
 
@@ -82,6 +111,18 @@ describe("gitHttpConfigFromEnv", () => {
     expect(() => gitHttpConfigFromEnv({ KNOWLEDGE_GIT_HTTP_VERSION: "HTTP/3" })).toThrow(
       "KNOWLEDGE_GIT_HTTP_VERSION must be HTTP/1.1, HTTP/2, or auto",
     );
+  });
+
+  it("adds a credential-free Git-only HTTP proxy and rejects unsafe proxy URLs", () => {
+    expect(gitHttpConfigFromEnv({
+      KNOWLEDGE_GIT_HTTP_PROXY: "http://host.docker.internal:18085",
+    })).toEqual([
+      "http.version=HTTP/1.1",
+      "http.proxy=http://host.docker.internal:18085",
+    ]);
+    expect(() => gitHttpConfigFromEnv({
+      KNOWLEDGE_GIT_HTTP_PROXY: "http://user:secret@proxy.example:7897",
+    })).toThrow("must not contain credentials");
   });
 });
 
@@ -117,18 +158,70 @@ describe("github AskPass helper", () => {
     expect(untrusted.status).not.toBe(0);
     expect(untrusted.stdout).toBe("");
   });
+
+  it("returns generic credentials only for the exact configured HTTP host and port", () => {
+    const { tokenFile } = tempFixture();
+    const env = {
+      ...process.env,
+      KNOWLEDGE_GIT_HTTP_TOKEN_FILE: tokenFile,
+      KNOWLEDGE_GIT_HTTP_AUTH_HOST: "git.internal.example:18085",
+      KNOWLEDGE_GIT_HTTP_USERNAME: "oauth2",
+    };
+
+    const username = spawnSync(
+      process.execPath,
+      [helper, "Username for 'http://git.internal.example:18085': "],
+      { env, encoding: "utf8" },
+    );
+    const password = spawnSync(
+      process.execPath,
+      [helper, "Password for 'http://oauth2@git.internal.example:18085': "],
+      { env, encoding: "utf8" },
+    );
+    const wrongPort = spawnSync(
+      process.execPath,
+      [helper, "Password for 'http://git.internal.example:18086': "],
+      { env, encoding: "utf8" },
+    );
+
+    expect(username.status).toBe(0);
+    expect(username.stdout).toBe("oauth2\n");
+    expect(password.status).toBe(0);
+    expect(password.stdout).toBe("test-token\n");
+    expect(wrongPort.status).not.toBe(0);
+    expect(wrongPort.stdout).toBe("");
+  });
 });
 
 describe("GitSourceFetcher validation", () => {
-  it("accepts GitHub HTTPS URLs and still rejects HTTP or SSH", () => {
+  it("accepts public HTTP and HTTPS repositories and rejects non-HTTP(S) transports", () => {
     const fetcher = new GitSourceFetcher({ ssrfCheck: true });
 
     expect(() => fetcher.validate("https://github.com/owner/private-repo.git")).not.toThrow();
-    expect(() => fetcher.validate("http://github.com/owner/repo.git")).toThrow(
-      "only HTTPS repositories are supported",
-    );
+    expect(() => fetcher.validate("http://git.example.com/owner/repo.git")).not.toThrow();
     expect(() => fetcher.validate("git@github.com:owner/repo.git")).toThrow(
-      "only HTTPS repositories are supported",
+      "only HTTP(S) repositories are supported",
     );
+    expect(() => fetcher.validate("ftp://git.example.com/owner/repo.git")).toThrow(
+      "only HTTP(S) repositories are supported",
+    );
+    expect(() => fetcher.validate("http://user:secret@git.example.com/owner/repo.git")).toThrow(
+      "repo_url must not contain embedded credentials",
+    );
+  });
+
+  it("keeps private and loopback HTTP targets blocked unless SSRF checks are explicitly disabled", () => {
+    const protectedFetcher = new GitSourceFetcher({ ssrfCheck: true });
+    const trustedNetworkFetcher = new GitSourceFetcher({ ssrfCheck: false });
+
+    expect(() => protectedFetcher.validate("http://192.168.2.166/owner/repo.git")).toThrow(
+      "repo_url must not point to private/loopback address",
+    );
+    expect(() => protectedFetcher.validate("http://localhost/owner/repo.git")).toThrow(
+      "repo_url must not point to private/loopback address",
+    );
+    expect(() =>
+      trustedNetworkFetcher.validate("http://192.168.2.166/owner/repo.git"),
+    ).not.toThrow();
   });
 });

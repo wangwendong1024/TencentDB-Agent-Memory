@@ -6,5 +6,5 @@ COPY runtime/github-askpass.mjs /app/knowledge/bin/github-askpass.mjs
 
 RUN chmod 0755 /app/knowledge/bin/github-askpass.mjs
 
-LABEL org.opencontainers.image.title="DreamList Memory Hub GitHub Auth"
-LABEL org.opencontainers.image.description="Memory Hub with host-scoped private github.com token-file authentication"
+LABEL org.opencontainers.image.title="DreamList Memory Hub HTTP(S) Git Auth"
+LABEL org.opencontainers.image.description="Memory Hub with public HTTP(S), Git-only proxy, and exact-host-scoped token-file authentication"

@@ -3,28 +3,39 @@
 import { readFileSync } from "node:fs";
 
 const prompt = process.argv.slice(2).join(" ");
-const urlMatch = prompt.match(/https:\/\/[^'"\s]+/i);
+const urlMatch = prompt.match(/https?:\/\/[^'"\s]+/i);
 
 if (!urlMatch) process.exit(1);
 
-let hostname = "";
+let parsedUrl;
 try {
-  hostname = new URL(urlMatch[0]).hostname.toLowerCase();
+  parsedUrl = new URL(urlMatch[0]);
 } catch {
   process.exit(1);
 }
 
-// This helper is intentionally scoped to github.com. Never return credentials
-// for arbitrary repository hosts supplied through repo_url.
-if (hostname !== "github.com") process.exit(1);
+const genericHost = process.env.KNOWLEDGE_GIT_HTTP_AUTH_HOST?.trim().toLowerCase();
+let username;
+let tokenFile;
+
+// Generic private HTTP(S) auth is scoped to an exact configured host[:port].
+// Never return its credential for an arbitrary host supplied through repo_url.
+if (genericHost && parsedUrl.host.toLowerCase() === genericHost) {
+  username = process.env.KNOWLEDGE_GIT_HTTP_USERNAME || "oauth2";
+  tokenFile = process.env.KNOWLEDGE_GIT_HTTP_TOKEN_FILE;
+} else if (parsedUrl.protocol === "https:" && parsedUrl.hostname.toLowerCase() === "github.com") {
+  username = process.env.KNOWLEDGE_GITHUB_USERNAME || "x-access-token";
+  tokenFile = process.env.KNOWLEDGE_GITHUB_TOKEN_FILE;
+} else {
+  process.exit(1);
+}
 
 if (prompt.startsWith("Username for ")) {
-  process.stdout.write(`${process.env.KNOWLEDGE_GITHUB_USERNAME || "x-access-token"}\n`);
+  process.stdout.write(`${username}\n`);
   process.exit(0);
 }
 
 if (prompt.startsWith("Password for ")) {
-  const tokenFile = process.env.KNOWLEDGE_GITHUB_TOKEN_FILE;
   if (!tokenFile) process.exit(1);
 
   try {

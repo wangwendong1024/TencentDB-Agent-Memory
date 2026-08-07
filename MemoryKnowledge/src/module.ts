@@ -113,7 +113,7 @@ export function createKnowledgeModule(config: KnowledgeModuleConfig): KnowledgeM
   const realCodeWorker: CodeGraphWorker = async (ctx) => {
     const { dir, repoUrl, branch, codeGraphId, setInternalStatus } = ctx;
 
-    // Resolve protocol-specific fetcher (validates url: https-only + SSRF blocklist).
+    // Resolve protocol-specific fetcher (validates URL: HTTP(S)-only + SSRF blocklist).
     const fetcher = fetcherRegistry.resolve(repoUrl);
 
     const isExistingRepo = existsSync(join(dir, ".git"));

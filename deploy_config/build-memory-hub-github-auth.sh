@@ -3,7 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BASE_MEMORY_HUB_IMAGE="${BASE_MEMORY_HUB_IMAGE:-agentmemory/memory-hub:1.0.0}"
-MEMORY_HUB_IMAGE="${MEMORY_HUB_IMAGE:-dreamlist/memory-hub:2.0.0-github-auth}"
+MEMORY_HUB_IMAGE="${MEMORY_HUB_IMAGE:-dreamlist/memory-hub:2.0.2-http-private}"
 DIST_DIR="$SCRIPT_DIR/runtime/knowledge-dist"
 ASKPASS_FILE="$SCRIPT_DIR/runtime/github-askpass.mjs"
 

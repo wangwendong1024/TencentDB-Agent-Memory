@@ -22,7 +22,7 @@ api_key="${values[2]}"
 umask 077
 {
   printf '%s\n' 'MEMORY_CORE_IMAGE=agentmemory/memory-core:1.0.0'
-  printf '%s\n' 'MEMORY_HUB_IMAGE=dreamlist/memory-hub:2.0.0-github-auth'
+  printf '%s\n' 'MEMORY_HUB_IMAGE=dreamlist/memory-hub:2.0.2-http-private'
   printf '%s\n' 'PROXY_IMAGE=agentmemory/memory-proxy:1.0.0'
   printf 'MEMORY_LLM_BASE_URL=%s\n' "$base_url"
   printf 'MEMORY_LLM_API_KEY=%s\n' "$api_key"
@@ -48,7 +48,13 @@ umask 077
   printf '%s\n' 'KNOWLEDGE_PUBLIC_BASE_URL=http://memory-hub:8424/v3'
   printf '%s\n' 'KNOWLEDGE_GITHUB_TOKEN_PATH=/dev/null'
   printf '%s\n' 'KNOWLEDGE_GITHUB_TOKEN_FILE='
+  printf '%s\n' 'KNOWLEDGE_GIT_HTTP_TOKEN_PATH=/dev/null'
+  printf '%s\n' 'KNOWLEDGE_GIT_HTTP_TOKEN_FILE='
+  printf '%s\n' 'KNOWLEDGE_GIT_HTTP_AUTH_HOST='
+  printf '%s\n' 'KNOWLEDGE_GIT_HTTP_USERNAME=oauth2'
   printf '%s\n' 'KNOWLEDGE_GIT_HTTP_VERSION=HTTP/1.1'
+  printf '%s\n' 'KNOWLEDGE_GIT_HTTP_PROXY='
+  printf '%s\n' 'KNOWLEDGE_SSRF_CHECK=on'
   printf '%s\n' 'KNOWLEDGE_HTTPS_PROXY=http://host.docker.internal:7897'
   printf '%s\n' 'KNOWLEDGE_AUTO_SYNC_ENABLED=true'
   printf '%s\n' 'KNOWLEDGE_AUTO_SYNC_SCAN_INTERVAL_MIN=1'

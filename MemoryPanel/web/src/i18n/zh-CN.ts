@@ -380,15 +380,15 @@ export const zhCN = {
   'code.table.selected': '已选中',
   'code.register.caption': '注册代码仓库',
   'code.register.gitUrl': 'Git URL',
-  'code.register.gitUrlExtra': '注册后将自动 clone 并建立代码索引。',
+  'code.register.gitUrlExtra': '支持公开 HTTP(S) 仓库；管理员也可为可信私有 Git host 配置只读凭据。注册后将自动 clone 并建立代码索引，生产环境建议使用 HTTPS。',
   'code.register.gitUrlPlaceholder': 'https://gitlab.example.com/namespace/repo.git',
   'code.register.branch': '分支',
   'code.register.sshWarning':
-    '当前版本不支持 SSH 格式的仓库地址，请改用 HTTPS 格式（如 https://gitlab.example.com/namespace/repo.git）。',
+    '当前版本不支持 SSH 格式的仓库地址，请改用 HTTP(S) 格式（如 https://gitlab.example.com/namespace/repo.git）。',
   'code.register.urlError':
     '请输入合法的 HTTP(S) Git 仓库地址，且必须以 .git 结尾（如 https://gitlab.example.com/namespace/repo.git），不能含空格。',
   'code.register.invalidUrl':
-    '请输入合法的 HTTPS Git 仓库地址，且必须以 .git 结尾（如 https://gitlab.example.com/namespace/repo.git），不能含空格。',
+    '请输入合法的 HTTP(S) Git 仓库地址，且必须以 .git 结尾（如 https://gitlab.example.com/namespace/repo.git），不能含空格。',
   'code.register.submitting': '注册中…',
   'code.register.submit': '注册',
   'code.confirm.delete': '确定要删除仓库「{{name}} ({{branch}})」吗？',

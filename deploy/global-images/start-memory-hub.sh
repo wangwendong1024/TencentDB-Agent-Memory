@@ -85,13 +85,27 @@ rm_container_if_exists "$CONTAINER"
 
 # 私有 github.com 仓库认证（可选）：只把 root-only token 文件只读挂载进容器。
 # Token 不写入 repo URL、docker env 真值或命令参数；镜像内 AskPass 仅响应 github.com。
-github_auth_args=()
+git_auth_args=()
 if [[ -n "${KNOWLEDGE_GITHUB_TOKEN_PATH:-}" ]]; then
   [[ -f "$KNOWLEDGE_GITHUB_TOKEN_PATH" ]] \
     || die "KNOWLEDGE_GITHUB_TOKEN_PATH 不是文件: $KNOWLEDGE_GITHUB_TOKEN_PATH"
-  github_auth_args+=(
+  git_auth_args+=(
     -v "$KNOWLEDGE_GITHUB_TOKEN_PATH:/run/secrets/github-token:ro"
     -e KNOWLEDGE_GITHUB_TOKEN_FILE=/run/secrets/github-token
+  )
+fi
+
+# 通用私有 HTTP(S) Git：Token 只读挂载，且 AskPass 仅响应精确 host[:port]。
+if [[ -n "${KNOWLEDGE_GIT_HTTP_TOKEN_PATH:-}" ]]; then
+  [[ -f "$KNOWLEDGE_GIT_HTTP_TOKEN_PATH" ]] \
+    || die "KNOWLEDGE_GIT_HTTP_TOKEN_PATH 不是文件: $KNOWLEDGE_GIT_HTTP_TOKEN_PATH"
+  [[ -n "${KNOWLEDGE_GIT_HTTP_AUTH_HOST:-}" ]] \
+    || die "设置 KNOWLEDGE_GIT_HTTP_TOKEN_PATH 时必须同时设置 KNOWLEDGE_GIT_HTTP_AUTH_HOST"
+  git_auth_args+=(
+    -v "$KNOWLEDGE_GIT_HTTP_TOKEN_PATH:/run/secrets/git-http-token:ro"
+    -e KNOWLEDGE_GIT_HTTP_TOKEN_FILE=/run/secrets/git-http-token
+    -e KNOWLEDGE_GIT_HTTP_AUTH_HOST="$KNOWLEDGE_GIT_HTTP_AUTH_HOST"
+    -e KNOWLEDGE_GIT_HTTP_USERNAME="${KNOWLEDGE_GIT_HTTP_USERNAME:-oauth2}"
   )
 fi
 
@@ -105,7 +119,7 @@ $DOCKER run -d --name "$CONTAINER" \
   -p "${PANEL_PORT}:8125" \
   -p "${KNOWLEDGE_PORT}:8424" \
   -v "${PANEL_VOLUME}:/data/knowledge" \
-  "${github_auth_args[@]}" \
+  "${git_auth_args[@]}" \
   -e PANEL_PORT=8125 \
   -e KNOWLEDGE_PORT=8424 \
   -e KNOWLEDGE_PUBLIC_BASE_URL="$KNOWLEDGE_PUBLIC_BASE_URL" \
@@ -121,6 +135,8 @@ $DOCKER run -d --name "$CONTAINER" \
   -e LLM_MODEL="$MEMORY_LLM_MODEL" \
   -e KNOWLEDGE_LLM_BINDING_SYNC=0 \
   -e KNOWLEDGE_GIT_HTTP_VERSION="${KNOWLEDGE_GIT_HTTP_VERSION:-HTTP/1.1}" \
+  -e KNOWLEDGE_GIT_HTTP_PROXY="${KNOWLEDGE_GIT_HTTP_PROXY:-}" \
+  -e KNOWLEDGE_SSRF_CHECK="${KNOWLEDGE_SSRF_CHECK:-on}" \
   -e HTTPS_PROXY="${KNOWLEDGE_HTTPS_PROXY:-}" \
   -e KNOWLEDGE_AUTO_SYNC_ENABLED="${KNOWLEDGE_AUTO_SYNC_ENABLED:-false}" \
   -e KNOWLEDGE_AUTO_SYNC_SCAN_INTERVAL_MIN="${KNOWLEDGE_AUTO_SYNC_SCAN_INTERVAL_MIN:-10}" \

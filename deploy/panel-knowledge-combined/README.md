@@ -142,7 +142,7 @@ docker run ... \
   agentmemory/memory-hub:latest
 ```
 
-PAT 建议仅授权目标仓库的 `Contents: Read`。镜像内 AskPass 只响应 `github.com`，Token 不进入 Git 参数、CodeGraph 数据库或错误日志。GitHub HTTPS 默认通过 `KNOWLEDGE_GIT_HTTP_VERSION=HTTP/1.1` 固定 TLS 隧道内的协议版本；TLS 与证书校验不会关闭。使用 Clash/Nginx HTTP CONNECT 代理时，`HTTPS_PROXY` 的值仍写 `http://<proxy-host>:<port>`，不要写成 `https://`。如需 Git/cURL 自动协商，可设为 `auto`。
+PAT 建议仅授权目标仓库的只读权限。~~镜像内 AskPass 只响应 `github.com`。~~ GitHub 凭据仍只响应 `github.com`；通用私有 HTTP(S) Git 可通过单独的只读 Token 文件和精确 `KNOWLEDGE_GIT_HTTP_AUTH_HOST=<host[:port]>` 接入，AskPass 不向其他 host 返回凭据。Token 不进入 Git 参数、CodeGraph 数据库或错误日志。~~CodeGraph 仅支持公开 HTTPS 仓库。~~ 当前支持公开 HTTP(S) 仓库；GitHub HTTPS 默认通过 `KNOWLEDGE_GIT_HTTP_VERSION=HTTP/1.1` 固定 TLS 隧道内的协议版本。Docker 宿主机回环可使用仅作用于 Git 子进程的 `KNOWLEDGE_GIT_HTTP_PROXY=http://host.docker.internal:<port>`。私网 HTTP(S) 仓库仅可在可信部署中用 `KNOWLEDGE_SSRF_CHECK=off` 显式放行；SSH 和 URL 内嵌凭据仍不支持。
 
 ### TLS 证书
 

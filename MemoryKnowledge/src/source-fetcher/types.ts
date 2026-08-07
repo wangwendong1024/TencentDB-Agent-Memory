@@ -24,8 +24,8 @@ export interface FetchResult {
  *   3. 返回版本标识
  *
  * 实现：
- *   - GitSourceFetcher：simple-git，支持公开 HTTPS；github.com 私有仓库可通过
- *     root-only token 文件鉴权。HTTPS 默认使用 HTTP/1.1（TLS 仍保持开启）；SSH 仍不支持。
+ *   - GitSourceFetcher：simple-git，支持公开 HTTP(S)；私有 HTTP(S) 仓库可通过
+ *     root-only token 文件 + exact-host-scoped AskPass 鉴权。SSH 仍不支持。
  *   - LocalSourceFetcher / FtpSourceFetcher：未来扩展
  */
 export interface ISourceFetcher {

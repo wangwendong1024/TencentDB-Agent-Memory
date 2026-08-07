@@ -22,7 +22,8 @@ This directory deploys the Team Memory stack:
 
 - `agentmemory/memory-core:1.0.0`
 - ~~`agentmemory/memory-hub:1.0.0` (Panel + Knowledge)~~
-- `dreamlist/memory-hub:2.0.0-github-auth` (locally built Panel + Knowledge with private GitHub HTTPS support)
+- ~~`dreamlist/memory-hub:2.0.0-github-auth` (private GitHub HTTPS patch)~~
+- `dreamlist/memory-hub:2.0.2-http-private` (public HTTP(S), Git-only proxy, and exact-host-scoped private token-file authentication)
 - `agentmemory/memory-proxy:1.0.0`
 
 ## Runtime files
@@ -49,6 +50,20 @@ docker compose --env-file .env up -d --no-deps --force-recreate memory-hub
 Use a fine-grained PAT limited to the target repository with `Contents: Read`.
 The token is never stored in the repository URL or Docker environment value.
 
+~~CodeGraph repository sync accepted public HTTPS URLs only.~~ It now accepts
+public HTTP(S) repository URLs, private `github.com` HTTPS authentication, and
+trusted private HTTP(S) Git through an exact-host-scoped token file. SSH remains
+unsupported. Plain HTTP should be limited to trusted
+networks. Private and loopback targets stay blocked while
+`KNOWLEDGE_SSRF_CHECK=on`; set it to `off` only for a fully trusted internal
+repository, then recreate `memory-hub`.
+
+For a generic private HTTP(S) Git host, mount a separate 0600 token file through
+`KNOWLEDGE_GIT_HTTP_TOKEN_PATH`, set the fixed container path in
+`KNOWLEDGE_GIT_HTTP_TOKEN_FILE`, and set `KNOWLEDGE_GIT_HTTP_AUTH_HOST` to the
+exact `host[:port]` from `repo_url`. `KNOWLEDGE_GIT_HTTP_USERNAME` defaults to
+`oauth2`. The AskPass helper refuses to return this credential for any other host.
+
 GitHub URLs remain HTTPS. `KNOWLEDGE_GIT_HTTP_VERSION=HTTP/1.1` only pins the
 HTTP protocol negotiated inside TLS, which avoids HTTP/2 failures on some
 Clash/Nginx CONNECT paths while preserving certificate verification. Set it to
@@ -59,6 +74,11 @@ This deployment sets `KNOWLEDGE_HTTPS_PROXY=http://host.docker.internal:7897`
 and maps it only to the Hub container's `HTTPS_PROXY`. GitHub HTTPS therefore
 uses the Ubuntu host Nginx/Clash pool, while Memory Core and other internal HTTP
 traffic remain direct.
+
+If Docker Desktop cannot route back to a repository exposed by the host, set
+`KNOWLEDGE_GIT_HTTP_PROXY=http://host.docker.internal:<port>`. This becomes a
+command-scoped Git `http.proxy` setting and does not proxy Hub's internal HTTP
+data plane. Proxy URLs containing credentials are rejected.
 
 The deployment enables CodeGraph polling every minute through
 `KNOWLEDGE_AUTO_SYNC_*`. This is near-real-time polling rather than a GitHub
