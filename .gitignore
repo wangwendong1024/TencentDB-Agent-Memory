@@ -128,3 +128,4 @@ data/tdai-memory.db
 # Test coverage output
 coverage/
 **/coverage/
+/.idea/
