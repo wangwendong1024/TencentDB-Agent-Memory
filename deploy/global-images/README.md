@@ -64,6 +64,7 @@ $EDITOR .env
 启动完成后：
 
 - Panel UI：<http://localhost:8125/>
+- 统一 Swagger API 文档：<http://localhost:8125/api-docs>
 - Knowledge API：<http://localhost:8424/v3/>
 - Knowledge Swagger：<http://localhost:8424/docs>
 - Memory Gateway：<http://localhost:8420/>
@@ -139,6 +140,30 @@ proxy 接到用户请求后转发到这组端点。
 - `tdai-panel-data`（named volume）→ memory-hub 里 knowledge 的 SQLite / git clone / wiki 文件
 
 `docker volume rm` 之前数据一直保留。改名可在 `.env` 里改 `MEMORY_CORE_VOLUME` / `PANEL_VOLUME`。
+
+## 私有 GitHub CodeGraph
+
+`memory-hub` 支持用 fine-grained PAT 拉取 `github.com` 私有 HTTPS 仓库。先把 PAT 写进宿主机 `0600` 文件，再在 `.env` 只配置文件路径：
+
+```bash
+install -d -m 700 ./secrets
+umask 077
+read -rsp 'GitHub PAT: ' github_pat; printf '\n'
+printf '%s' "$github_pat" > ./secrets/github-token
+unset github_pat
+chmod 600 ./secrets/github-token
+printf '%s\n' "KNOWLEDGE_GITHUB_TOKEN_PATH=$PWD/secrets/github-token" >> .env
+```
+
+`start-memory-hub.sh` 会只读挂载该文件。Token 不写入 repo URL、Docker 环境真值或 Git 命令参数；建议只给目标仓库 `Contents: Read`。未配置时公开 HTTPS 仓库行为不变。
+
+Git 拉取默认设置 `KNOWLEDGE_GIT_HTTP_VERSION=HTTP/1.1`：GitHub URL 仍是 HTTPS，TLS 与证书校验不变，只禁用容易被部分 Clash/Nginx CONNECT 链路拒绝的 HTTP/2 协商。`HTTPS_PROXY` 指向 HTTP CONNECT 代理时应写成 `http://<proxy-host>:<port>`。需要自动协商可在 `.env` 改为 `auto`。
+
+如需走宿主机 Nginx/Clash，在 `.env` 设置 `KNOWLEDGE_HTTPS_PROXY=http://host.docker.internal:7897`。启动脚本只把它传给 Hub 的 `HTTPS_PROXY`，内部 HTTP 数据面保持直连。
+
+如需分钟级自动拉取，在 `.env` 设置 `KNOWLEDGE_AUTO_SYNC_ENABLED=true` 和
+`KNOWLEDGE_AUTO_SYNC_SCAN_INTERVAL_MIN=1`。这是近实时轮询，不是 GitHub webhook；
+运行状态可通过 Knowledge API `GET /v3/auto-sync/status` 查看。
 
 ## 停止 / 清理
 

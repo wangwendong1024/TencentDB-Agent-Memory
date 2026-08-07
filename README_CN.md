@@ -42,6 +42,7 @@ $EDITOR .env       # 填入两组 LLM 参数（memory 组 + proxy 组）
 ```
 
 打开 Panel：[http://localhost:8125](http://localhost:8125)。
+统一 API 文档：[http://localhost:8125/api-docs](http://localhost:8125/api-docs)。
 
 完整安装文档（Memory Hub 单独部署 / Proxy + Claude Code / CodeBuddy 用法 / 停止清理 / 端口
 说明等）见 [**INSTALL_CN.md**](./INSTALL_CN.md)（English: [INSTALL.md](./INSTALL.md)）。
@@ -256,7 +257,7 @@ PersonaMem 检验 Agent 能否在长期交互后正确理解和运用用户信�
 ## 注意事项
 
 - Wiki 和 CodeGraph 异步构建，需要等待一定时间处理才能 `ready`。
-- CodeGraph 当前首先支持公开 HTTPS 仓库；私有仓库和 SSH 凭证接入仍在完善。
+- ~~CodeGraph 当前首先支持公开 HTTPS 仓库；私有仓库和 SSH 凭证接入仍在完善。~~ CodeGraph 已支持公开 HTTPS 仓库，以及通过只读 Token 文件访问 `github.com` 私有 HTTPS 仓库；GitHub HTTPS 默认在 TLS 内固定 HTTP/1.1，以兼容 Clash/Nginx CONNECT 链路，证书校验保持开启；SSH 凭证仍不支持。
 - Hub 已支持人工绑定资产；全自动记忆路由仍在迭代。
 - 当前提供 OpenClaw、Hermes、Claude Code、CodeBuddy 和 SDK 接入；更广泛的跨框架迁移仍在 Roadmap 中。
 
@@ -265,6 +266,7 @@ PersonaMem 检验 Agent 能否在长期交互后正确理解和运用用户信�
 - [完整安装指南](./INSTALL_CN.md)（Memory Core + Hub + Proxy 一键部署）
 - [数据迁移工具（v2 → v3）](./MemoryCore/scripts/migrate-v2-to-v3/README_CN.md)（如果在用旧版并想迁移存量数据）
 - [Knowledge OpenAPI](./MemoryKnowledge/openapi.yaml)
+- [Memory Hub Meta OpenAPI](./MemoryPanel/docs/api/meta-api.openapi.yaml)
 - [贡献指南](./CONTRIBUTING_CN.md)
 
 Agent Memory 还没有标准答案。Bug、文档、Benchmark、新框架适配，或者一个你觉得更好玩的 Memory Hub 用法，都欢迎。

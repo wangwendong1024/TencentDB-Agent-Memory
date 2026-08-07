@@ -40,6 +40,7 @@ RUN --mount=type=cache,id=npm-cache-knowledge,target=/root/.npm \
 
 COPY tsconfig.json tsdown.config.ts ./
 COPY src/ ./src/
+COPY bin/github-askpass.mjs ./bin/github-askpass.mjs
 # Swagger UI 运行时要读的 spec（见 src/server.ts）。放在包根而非 docs/，
 # 镜像因此完全不依赖文档目录。
 COPY openapi.yaml ./openapi.yaml
@@ -66,12 +67,13 @@ WORKDIR /app
 
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/bin/github-askpass.mjs ./bin/github-askpass.mjs
 COPY --from=builder /app/openapi.yaml ./openapi.yaml
 COPY --from=builder /app/package.json ./
 
 COPY docker/entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 COPY docker/smoke-test.sh /usr/local/bin/smoke-test.sh
-RUN chmod +x /usr/local/bin/docker-entrypoint.sh /usr/local/bin/smoke-test.sh \
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh /usr/local/bin/smoke-test.sh /app/bin/github-askpass.mjs \
     && mkdir -p /app/data
 
 ENV NODE_ENV=production \

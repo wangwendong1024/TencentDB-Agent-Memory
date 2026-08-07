@@ -83,6 +83,18 @@ fi
 pull_image "$MEMORY_HUB_IMAGE"
 rm_container_if_exists "$CONTAINER"
 
+# 私有 github.com 仓库认证（可选）：只把 root-only token 文件只读挂载进容器。
+# Token 不写入 repo URL、docker env 真值或命令参数；镜像内 AskPass 仅响应 github.com。
+github_auth_args=()
+if [[ -n "${KNOWLEDGE_GITHUB_TOKEN_PATH:-}" ]]; then
+  [[ -f "$KNOWLEDGE_GITHUB_TOKEN_PATH" ]] \
+    || die "KNOWLEDGE_GITHUB_TOKEN_PATH 不是文件: $KNOWLEDGE_GITHUB_TOKEN_PATH"
+  github_auth_args+=(
+    -v "$KNOWLEDGE_GITHUB_TOKEN_PATH:/run/secrets/github-token:ro"
+    -e KNOWLEDGE_GITHUB_TOKEN_FILE=/run/secrets/github-token
+  )
+fi
+
 # 内部 knowledge 通过 upstream memory 调 LLM 走 custom 模式，直接指向 MEMORY_LLM_*
 # LLM_MODE=custom → 不走 memory 的 LLM proxy，而是 knowledge 直连用户提供的端点
 info "启动 memory-hub (image=$MEMORY_HUB_IMAGE, panel=$PANEL_PORT knowledge=$KNOWLEDGE_PORT)"
@@ -93,6 +105,7 @@ $DOCKER run -d --name "$CONTAINER" \
   -p "${PANEL_PORT}:8125" \
   -p "${KNOWLEDGE_PORT}:8424" \
   -v "${PANEL_VOLUME}:/data/knowledge" \
+  "${github_auth_args[@]}" \
   -e PANEL_PORT=8125 \
   -e KNOWLEDGE_PORT=8424 \
   -e KNOWLEDGE_PUBLIC_BASE_URL="$KNOWLEDGE_PUBLIC_BASE_URL" \
@@ -107,6 +120,11 @@ $DOCKER run -d --name "$CONTAINER" \
   -e LLM_BASE_URL="$MEMORY_LLM_BASE_URL" \
   -e LLM_MODEL="$MEMORY_LLM_MODEL" \
   -e KNOWLEDGE_LLM_BINDING_SYNC=0 \
+  -e KNOWLEDGE_GIT_HTTP_VERSION="${KNOWLEDGE_GIT_HTTP_VERSION:-HTTP/1.1}" \
+  -e HTTPS_PROXY="${KNOWLEDGE_HTTPS_PROXY:-}" \
+  -e KNOWLEDGE_AUTO_SYNC_ENABLED="${KNOWLEDGE_AUTO_SYNC_ENABLED:-false}" \
+  -e KNOWLEDGE_AUTO_SYNC_SCAN_INTERVAL_MIN="${KNOWLEDGE_AUTO_SYNC_SCAN_INTERVAL_MIN:-10}" \
+  -e KNOWLEDGE_AUTO_SYNC_MAX_CONCURRENT="${KNOWLEDGE_AUTO_SYNC_MAX_CONCURRENT:-3}" \
   "$MEMORY_HUB_IMAGE" >/dev/null
 
 wait_healthy "$CONTAINER" 120

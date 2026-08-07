@@ -84,6 +84,11 @@ rsync -a --delete \
   --exclude vitest.config.ts \
   "$TMC_DIR"/ "$CTX_DIR/panel"/
 
+# API 文档是 Hub 的运行时资产；其余 panel/docs 仍不进入镜像。
+mkdir -p "$CTX_DIR/panel/runtime-docs"
+cp "$TMC_DIR/docs/api/meta-api.openapi.yaml" \
+  "$CTX_DIR/panel/runtime-docs/meta-api.openapi.yaml"
+
 # rsync knowledge（builder stage 编译需要 src/ + package*.json + tsconfig.json + tsdown.config.ts，
 # runtime 需要包根的 openapi.yaml（Swagger UI）。排除文档、测试、.claude、docker 配置等）
 echo "[build-combined] rsync knowledge → $CTX_DIR/knowledge/"
@@ -108,6 +113,10 @@ rsync -a --delete \
   --exclude vitest.config.ts \
   --exclude start.sh \
   "$KNOWLEDGE_DIR"/ "$CTX_DIR/knowledge"/
+
+# 私有 GitHub HTTPS 的 host-scoped AskPass 运行时 helper。bin/ 其余开发入口仍排除。
+mkdir -p "$CTX_DIR/knowledge/bin"
+cp "$KNOWLEDGE_DIR/bin/github-askpass.mjs" "$CTX_DIR/knowledge/bin/github-askpass.mjs"
 
 # 拷 Dockerfile + start-combined.sh + .dockerignore + README（rsync 已过滤敏感文件，.dockerignore 作兜底）
 cp "$SCRIPT_DIR/Dockerfile" "$CTX_DIR"/

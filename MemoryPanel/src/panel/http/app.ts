@@ -11,6 +11,7 @@ import { registerTaskRoutes } from './routes/task.js';
 import { registerAgentOverviewRoutes } from './routes/agent-overview.js';
 import { registerAgentLifecycleRoutes } from './routes/agent-lifecycle.js';
 import { registerKnowledgeRoutes } from './routes/knowledge/index.js';
+import { registerApiDocsRoutes } from './routes/api-docs.js';
 
 const API_PREFIX = '/api/v1';
 
@@ -20,6 +21,7 @@ export function buildPanelApp(deps: PanelDeps): Hono {
   app.use('*', requestLogger(deps.logger));
 
   registerHealthRoutes(app);
+  registerApiDocsRoutes(app);
 
   const api = new Hono();
   registerMetaInstanceRoutes(api, deps);

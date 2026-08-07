@@ -124,6 +124,26 @@ docker run -d --name memory-hub \
 | `METADATA_REMOTE_TIMEOUT_MS` | `15000` | Panel 调远端 Gateway 的请求超时 |
 | `REMOTE_INSTANCE_PROXY_URL` | 空 | Panel UI "客户端接入地址"卡片显示的 base URL。开源本地部署 core+proxy 分开跑时填 proxy 的外部地址（如 `http://host.docker.internal:8096`），Panel UI 复制的 CodeBuddy/ClaudeCode 接入地址就会指向 proxy。留空则老行为 —— UI 回落到 `gateway_endpoint`。**Panel 后端 → Kernel 的转发始终走 `REMOTE_INSTANCE_URL`，与此变量无关。**（挂载了 `metadata-instances.json` 时忽略此变量，直接在 JSON 里加 `proxy_endpoint` 字段） |
 
+### 私有 GitHub CodeGraph
+
+镜像支持 `github.com` 私有 HTTPS 仓库。创建最小权限 fine-grained PAT 文件，并只读挂载；不要把 Token 写进 repo URL 或 `docker run -e`：
+
+```bash
+install -d -m 700 ./secrets
+umask 077
+read -rsp 'GitHub PAT: ' github_pat; printf '\n'
+printf '%s' "$github_pat" > ./secrets/github-token
+unset github_pat
+chmod 600 ./secrets/github-token
+
+docker run ... \
+  -v "$PWD/secrets/github-token:/run/secrets/github-token:ro" \
+  -e KNOWLEDGE_GITHUB_TOKEN_FILE=/run/secrets/github-token \
+  agentmemory/memory-hub:latest
+```
+
+PAT 建议仅授权目标仓库的 `Contents: Read`。镜像内 AskPass 只响应 `github.com`，Token 不进入 Git 参数、CodeGraph 数据库或错误日志。GitHub HTTPS 默认通过 `KNOWLEDGE_GIT_HTTP_VERSION=HTTP/1.1` 固定 TLS 隧道内的协议版本；TLS 与证书校验不会关闭。使用 Clash/Nginx HTTP CONNECT 代理时，`HTTPS_PROXY` 的值仍写 `http://<proxy-host>:<port>`，不要写成 `https://`。如需 Git/cURL 自动协商，可设为 `auto`。
+
 ### TLS 证书
 
 公网正式证书一般无需额外配置。当 LLM Proxy 或 Gateway 使用 HTTPS 且证书不被容器信任时（如自签名证书、内部 CA），有两种方式解决：
@@ -180,6 +200,7 @@ docker run -d --name memory-hub \
 | --- | --- |
 | Panel UI | `http://localhost:8125/` |
 | Panel API | `http://localhost:8125/api/v1/` |
+| 统一 Swagger API 文档 | `http://localhost:8125/api-docs` |
 | KS Health | `http://localhost:8424/health` |
 | KS API | `http://localhost:8424/v3/` |
 | KS Swagger 文档 | `http://localhost:8424/docs` |

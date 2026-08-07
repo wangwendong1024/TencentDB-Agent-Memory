@@ -86,6 +86,34 @@ KNOWLEDGE_SERVICE_URL=http://127.0.0.1:8421
 `LLM_MODE=proxy`（默认）：Wiki 用 Panel 按 `x-tdai-service-id` 推送的 `llm_binding`，本地不必起 Proxy。  
 `LLM_MODE=custom`：在 `.env` 设 `LLM_API_KEY` / `LLM_BASE_URL`（及可选 `LLM_PROTOCOL=anthropic`）。
 
+## 私有 GitHub 仓库
+
+CodeGraph 支持公开 HTTPS 仓库，以及使用 fine-grained PAT 的 `github.com` 私有 HTTPS 仓库。SSH 仓库仍不支持。
+
+Token 只从文件读取，不要写进仓库 URL 或 `.env` 真值：
+
+```bash
+install -d -m 700 ./secrets
+umask 077
+read -rsp 'GitHub PAT: ' github_pat; printf '\n'
+printf '%s' "$github_pat" > ./secrets/github-token
+unset github_pat
+chmod 600 ./secrets/github-token
+```
+
+源码运行时设置 `KNOWLEDGE_GITHUB_TOKEN_FILE=./secrets/github-token`。容器运行时只读挂载该文件，并设置容器内路径：
+
+```bash
+-v "$PWD/secrets/github-token:/run/secrets/github-token:ro" \
+-e KNOWLEDGE_GITHUB_TOKEN_FILE=/run/secrets/github-token
+```
+
+镜像内 AskPass 只会对 `github.com` 返回凭据；Token 不进入 repo URL、Git 命令参数或 CodeGraph 数据库。建议 PAT 仅授权目标仓库的 `Contents: Read`。
+
+GitHub HTTPS 拉取默认设置 `KNOWLEDGE_GIT_HTTP_VERSION=HTTP/1.1`。这仍然是 HTTPS：TLS 与证书校验都保持开启，只把 TLS 隧道内的 HTTP 协议固定为 1.1，以规避部分 Clash/Nginx HTTP CONNECT 链路拒绝 HTTP/2。需要恢复 Git/cURL 自动协商时设为 `auto`；也可显式设为 `HTTP/2`。不要用 `http://github.com/...`，也不要关闭 `http.sslVerify`。
+
+容器需要经宿主机 Nginx/Clash 出站时，在 Compose 中把 `KNOWLEDGE_HTTPS_PROXY=http://host.docker.internal:7897` 映射为容器的 `HTTPS_PROXY`。代理 URL 使用 `http://` 表示先建立 HTTP CONNECT 隧道；仓库 URL 仍是 `https://github.com/...`，TLS 校验不会关闭。只设置 `HTTPS_PROXY`，不会把 Memory Core 等内部 HTTP 调用送进代理。
+
 ## 常用命令
 
 ```bash

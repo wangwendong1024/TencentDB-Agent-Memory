@@ -32,6 +32,11 @@ COPY panel/package*.json ./
 RUN npm install --no-audit --no-fund
 COPY panel/ ./
 COPY --from=panel-ui-builder /build/panel-web/dist ./web/dist
+RUN mkdir -p runtime-docs \
+    && if [ -f docs/api/meta-api.openapi.yaml ]; then \
+         cp docs/api/meta-api.openapi.yaml runtime-docs/meta-api.openapi.yaml; \
+       fi \
+    && test -f runtime-docs/meta-api.openapi.yaml
 RUN npm run build
 
 FROM base AS knowledge-builder
@@ -71,16 +76,20 @@ COPY --from=panel-builder /build/panel/dist /app/panel/dist
 COPY --from=panel-builder /build/panel/node_modules /app/panel/node_modules
 COPY --from=panel-builder /build/panel/package.json /app/panel/package.json
 COPY --from=panel-builder /build/panel/web/dist /app/panel/web/dist
+COPY --from=panel-builder /build/panel/runtime-docs/meta-api.openapi.yaml /app/panel/runtime-docs/meta-api.openapi.yaml
+COPY --from=knowledge-builder /build/knowledge/openapi.yaml /app/panel/runtime-docs/knowledge-api.openapi.yaml
 
 COPY --from=knowledge-builder /build/knowledge/dist /app/knowledge/dist
 COPY --from=knowledge-builder /build/knowledge/node_modules /app/knowledge/node_modules
 COPY --from=knowledge-builder /build/knowledge/package.json /app/knowledge/package.json
+COPY --from=knowledge-builder /build/knowledge/bin/github-askpass.mjs /app/knowledge/bin/github-askpass.mjs
 # Swagger UI 从这个路径读 openapi.yaml（src/server.ts）
 COPY --from=knowledge-builder /build/knowledge/openapi.yaml /app/knowledge/openapi.yaml
 
 COPY start-combined.sh /usr/local/bin/start-combined.sh
 COPY README.md /app/README.md
-RUN chmod +x /usr/local/bin/start-combined.sh && mkdir -p /data/knowledge /app/panel/config
+RUN chmod +x /usr/local/bin/start-combined.sh /app/knowledge/bin/github-askpass.mjs \
+    && mkdir -p /data/knowledge /app/panel/config
 
 EXPOSE 8125 8424
 

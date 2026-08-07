@@ -116,6 +116,8 @@ Control 的公开入口统一位于 `/api/v1`：
 
 对接时以 `docs/api/` 下的公开契约和源码中的路由注册为准。未列入公开契约的外部服务接口不属于 Control 的兼容性承诺。
 
+浏览器统一文档入口为 `http://<panel-host>:<panel-port>/api-docs`。页面使用镜像内固定版本的 Swagger UI 资源，不依赖外部 CDN；可切换 Meta API 与 Knowledge / CodeGraph API。原始规范分别位于 `/api-docs/specs/meta-api.openapi.yaml` 和 `/api-docs/specs/knowledge-api.openapi.yaml`。在线规范校验已关闭，浏览器不会持久化授权信息。
+
 ## 容器部署
 
 本仓库提供 Control 单服务镜像，默认端口为 `8123`。构建和运行方式见 `docker/README.md`。

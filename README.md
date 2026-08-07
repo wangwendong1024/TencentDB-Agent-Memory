@@ -41,6 +41,7 @@ $EDITOR .env       # Fill in two sets of LLM parameters (memory group + proxy gr
 ```
 
 Open the panel: [http://localhost:8125](http://localhost:8125).
+Unified API documentation: [http://localhost:8125/api-docs](http://localhost:8125/api-docs).
 
 Complete installation documentation (standalone Memory Hub deployment, Proxy + Claude Code / CodeBuddy usage, stop and cleanup, port reference, etc.) is available in [**INSTALL.md**](./INSTALL.md) (中文: [INSTALL_CN.md](./INSTALL_CN.md)).
 
@@ -254,7 +255,7 @@ PersonaMem tests whether an Agent can correctly understand and apply user inform
 ## Notes
 
 - Wiki and CodeGraph are built asynchronously; allow some processing time before they reach `ready` status.
-- CodeGraph currently prioritizes public HTTPS repositories; support for private repositories and SSH credentials is still being refined.
+- ~~CodeGraph currently prioritizes public HTTPS repositories; support for private repositories and SSH credentials is still being refined.~~ CodeGraph supports public HTTPS repositories and private `github.com` HTTPS repositories through a read-only token file. GitHub HTTPS defaults to HTTP/1.1 inside TLS for Clash/Nginx CONNECT compatibility while certificate verification stays enabled; SSH credentials remain unsupported.
 - The Hub supports manual asset binding; fully automated memory routing is still under iteration.
 - TencentDB Agent Memory currently supports OpenClaw, Hermes, Claude Code, CodeBuddy, and SDK integration; broader cross-framework migration is on the roadmap.
 
@@ -263,6 +264,7 @@ PersonaMem tests whether an Agent can correctly understand and apply user inform
 - [Full Installation Guide](./INSTALL.md) (Memory Core + Hub + Proxy one-click deployment)
 - [Data Migration Tool (v2 → v3)](./MemoryCore/scripts/migrate-v2-to-v3/README.md) (if you're on an older release and want to migrate existing data)
 - [Knowledge OpenAPI](./MemoryKnowledge/openapi.yaml)
+- [Memory Hub Meta OpenAPI](./MemoryPanel/docs/api/meta-api.openapi.yaml)
 - [Contributing Guide](./CONTRIBUTING.md)
 
 Agent Memory doesn't have a settled standard yet. Bug reports, documentation, benchmarks, new framework adapters, and more creative Memory Hub use cases are all welcome.

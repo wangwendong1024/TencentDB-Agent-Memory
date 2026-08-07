@@ -68,6 +68,13 @@ deploy/global-images/.admin-key
 deploy/global-images/.proxy-config/
 deploy/global-images/.memory-core-config/
 
+# DreamList Ubuntu Compose runtime (contains LLM/admin credentials)
+deploy_config/secret.txt
+deploy_config/.env
+deploy_config/.admin-key
+deploy_config/runtime/
+deploy_config/secrets/
+
 # Eval scripts output
 scripts/eval-report.json
 

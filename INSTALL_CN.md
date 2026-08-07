@@ -74,8 +74,8 @@ $EDITOR .env
 > 单机本地体验也推荐遵循这个分层，不要用 admin key 直接跑 CC。
 > 注：2.0.0-beta.1 中 admin 不能拥有业务资产；2.0.0 正式版起 admin 也可以直接操作资产。
 
-Knowledge Service Swagger（可选，看接口调试用）：
-<http://localhost:8424/docs>
+~~Knowledge Service Swagger 只能从 8424 端口单独访问：<http://localhost:8424/docs>。~~
+统一 Swagger 文档现在由 Memory Hub 提供：<http://localhost:8125/api-docs>，右上角可切换 Team Meta API 与 Knowledge / CodeGraph API。
 
 ### 第 1.5 步：admin 建业务用户（可选，推荐隔离运维与业务）
 

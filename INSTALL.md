@@ -87,8 +87,8 @@ Open **<http://localhost:8125>** in your browser (Panel UI).
 > Note: in 2.0.0-beta.1, admin could not own business assets; starting
 > from 2.0.0 stable, admin can directly operate on assets.
 
-Knowledge Service Swagger (optional, for API poking):
-<http://localhost:8424/docs>
+~~Knowledge Service Swagger was only available on the separate 8424 port: <http://localhost:8424/docs>.~~
+Memory Hub now serves unified Swagger documentation at <http://localhost:8125/api-docs>, with a selector for the Team Meta API and the Knowledge / CodeGraph API.
 
 ### Step 1.5: Admin creates a business user (optional, recommended for ops/business separation)
 

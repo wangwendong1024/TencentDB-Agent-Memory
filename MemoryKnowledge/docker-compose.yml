@@ -19,6 +19,14 @@ services:
       - "${TEAM_KNOWLEDGE_HOST_PORT:-8421}:8421"
     volumes:
       - knowledge-data:/app/data
+    environment:
+      # 私有 GitHub 仓库可设置容器内 token 文件路径；同时用 compose override
+      # 把宿主机 0600 token 文件只读挂载到该路径。留空时不启用认证。
+      KNOWLEDGE_GITHUB_TOKEN_FILE: ${KNOWLEDGE_GITHUB_TOKEN_FILE:-}
+      # HTTPS/TLS 保持开启；固定 HTTP/1.1 可规避部分代理链路的 HTTP/2 拒绝。
+      KNOWLEDGE_GIT_HTTP_VERSION: ${KNOWLEDGE_GIT_HTTP_VERSION:-HTTP/1.1}
+      # 仅为 HTTPS 出站设置代理，内部 HTTP 服务调用不经过代理。
+      HTTPS_PROXY: ${KNOWLEDGE_HTTPS_PROXY:-}
     restart: unless-stopped
     command:
       - --public-url=${PUBLIC_URL:?set PUBLIC_URL e.g. http://203.0.113.10:8421/v3}

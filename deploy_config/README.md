@@ -1,0 +1,164 @@
+# DreamList Ubuntu Compose Deployment
+
+This directory deploys the Team Memory stack:
+
+- `agentmemory/memory-core:1.0.0`
+- ~~`agentmemory/memory-hub:1.0.0` (Panel + Knowledge)~~
+- `dreamlist/memory-hub:2.0.0-github-auth` (locally built Panel + Knowledge with private GitHub HTTPS support)
+- `agentmemory/memory-proxy:1.0.0`
+
+## Runtime files
+
+Copy `.env.example` to `.env` and replace every placeholder. Real credentials
+belong only in `.env`; `.env`, `secret.txt`, `.admin-key`, and `runtime/` are
+ignored by Git.
+
+Private GitHub credentials belong in a separate root-only file, not `.env`:
+
+```bash
+install -d -m 700 ./secrets
+umask 077
+read -rsp 'GitHub PAT: ' github_pat; printf '\n'
+printf '%s' "$github_pat" > ./secrets/github-token
+unset github_pat
+chmod 600 ./secrets/github-token
+
+sed -i "s#^KNOWLEDGE_GITHUB_TOKEN_PATH=.*#KNOWLEDGE_GITHUB_TOKEN_PATH=$PWD/secrets/github-token#" .env
+sed -i 's#^KNOWLEDGE_GITHUB_TOKEN_FILE=.*#KNOWLEDGE_GITHUB_TOKEN_FILE=/run/secrets/github-token#' .env
+docker compose --env-file .env up -d --no-deps --force-recreate memory-hub
+```
+
+Use a fine-grained PAT limited to the target repository with `Contents: Read`.
+The token is never stored in the repository URL or Docker environment value.
+
+GitHub URLs remain HTTPS. `KNOWLEDGE_GIT_HTTP_VERSION=HTTP/1.1` only pins the
+HTTP protocol negotiated inside TLS, which avoids HTTP/2 failures on some
+Clash/Nginx CONNECT paths while preserving certificate verification. Set it to
+`auto` only when the network path supports normal Git/cURL negotiation. For an
+HTTP CONNECT proxy, keep `HTTPS_PROXY=http://<proxy-host>:<port>`.
+
+This deployment sets `KNOWLEDGE_HTTPS_PROXY=http://host.docker.internal:7897`
+and maps it only to the Hub container's `HTTPS_PROXY`. GitHub HTTPS therefore
+uses the Ubuntu host Nginx/Clash pool, while Memory Core and other internal HTTP
+traffic remain direct.
+
+The deployment enables CodeGraph polling every minute through
+`KNOWLEDGE_AUTO_SYNC_*`. This is near-real-time polling rather than a GitHub
+webhook; each ready CodeGraph is fetched and re-indexed by the worker pool.
+
+## Build the patched Hub image
+
+The Ubuntu host may be unable to pull `node:22-slim` when its Docker daemon still
+points at an unavailable proxy. In that case, build a deterministic patch image
+from the already-cached `agentmemory/memory-hub:1.0.0` image. The current source
+and release image use the same Knowledge dependency manifest; only the rebuilt
+`dist` and the scoped AskPass helper are replaced.
+
+```bash
+mkdir -p runtime/knowledge-dist
+# Copy a verified `npm run build` output into runtime/knowledge-dist/ and copy
+# MemoryKnowledge/bin/github-askpass.mjs into runtime/github-askpass.mjs.
+chmod 700 build-memory-hub-github-auth.sh
+./build-memory-hub-github-auth.sh
+```
+
+The default host ports avoid the Ubuntu Netdata listener on `127.0.0.1:8125`:
+
+| Endpoint | Host port |
+| --- | ---: |
+| Panel | `18125` |
+| Memory Core | `18420` |
+| Knowledge | `18424` |
+| Proxy | `18096` |
+
+## Deploy
+
+```bash
+chmod 700 prepare-runtime-env.sh deploy.sh init-admin.sh configure-nps.sh
+./prepare-runtime-env.sh
+./deploy.sh
+./configure-nps.sh
+```
+
+`PUBLIC_BIND_ADDRESS=0.0.0.0` publishes Panel and Proxy on every Ubuntu
+interface, so both are reachable through LAN and VPN addresses. Memory Core and
+Knowledge stay on `127.0.0.1`; the containers use their private Docker network
+for those internal data-plane calls. `configure-nps.sh` updates the existing NPC
+configuration idempotently and maps only Panel and Proxy. It creates a timestamped
+backup before restarting `npc.service`; Memory Core and Knowledge are never added
+to the public NPS listener.
+
+The generated admin key is stored in `.admin-key` with mode `0600`. Do not print
+or commit it; read it only when logging into Panel or configuring an Agent client.
+
+## macOS Codex team-member onboarding
+
+`install-macos-codex-agentmemory.sh` installs user-level Codex hooks for member
+`usr-k7lw8yfic7` in Team `team-k64i575m8t`. It accepts exactly one canonical
+`dreamlistProject` root, hidden-prompts for that member's `sk-mem` user key,
+verifies the key identity and Team membership through the public Hub, creates or
+reuses a user-owned Agent, and shares that Agent's Chat Memory with the Team.
+~~The installer previously embedded one environment's public Hub as a default.~~
+`TDAI_MEMORY_HUB_URL` is now required so the deployment endpoint remains an
+explicit, reviewable runtime setting rather than repository code.
+
+Run it from a checkout of this repository and pass the aggregate DreamList root:
+
+```bash
+chmod 700 deploy_config/install-macos-codex-agentmemory.sh
+TDAI_MEMORY_HUB_URL="http://memory-hub.example.com:18125" \
+  ./deploy_config/install-macos-codex-agentmemory.sh "/absolute/path/to/dreamlistProject"
+```
+
+The key is stored only in `~/.agentmemory/tencentdb-user-key` with mode `0600`.
+The installer merges `~/.codex/hooks.json` without replacing unrelated hooks,
+then runs both an allowed-root import smoke test and a denied-parent-path test.
+
+Detailed Chat Memory capture is incremental and ordered within the original
+Codex session:
+
+| Hook | Chat Memory content |
+| --- | --- |
+| `UserPromptSubmit` | User prompt, timestamped and split safely when it exceeds one L0 message |
+| `PostToolUse` | Redacted tool name, call id, input, and model-visible response |
+| `Stop` | Every surfaced assistant `commentary` process update and `final_answer` from the transcript |
+| `SessionEnd` | Final transcript-tail recovery if the last `Stop` delivery was missed |
+
+The transcript cursor is stored in
+`~/.agentmemory/tencentdb-transcript-state/`; retryable deliveries remain in
+`~/.agentmemory/tencentdb-queue/`. Tool/process messages are bounded and split
+to respect the 8192-character L0 message contract, and every chunk carries the
+original event time so stage conclusions remain reconstructable in order.
+Passwords, tokens, cookies,
+private keys, and common credential formats are redacted before queueing.
+Hidden model reasoning is not exposed by Codex hooks and is deliberately not
+read; only user-visible process messages, stage conclusions, and tool evidence
+are synchronized.
+
+~~After installation, trust the two new user hooks.~~ After installation, start
+Codex inside the allowed root, run `/hooks`, and trust the four new user hooks;
+Codex skips new or changed non-managed hooks until they are reviewed.
+
+## Windows Codex detailed-session parity
+
+Windows uses the same generated Node.js hook runtime and four-event capture
+contract. Keep the runtime files outside the repository so credentials and
+machine-specific endpoints are never committed:
+
+- `%USERPROFILE%\.cursor\hooks\agentmemory-observe.mjs`
+- `%USERPROFILE%\.cursor\hooks\agentmemory-observe.cmd`
+- `%USERPROFILE%\.codex\hooks.json`
+- `%USERPROFILE%\.agentmemory\tencentdb-sync.json`
+- `%USERPROFILE%\.agentmemory\tencentdb-user-key`
+
+In `tencentdb-sync.json`, set `allowedRoots` to the exact canonical DreamList
+root and enable `captureProcessMessages` and `captureToolEvents`. Do not add its
+parent or a wildcard. The Windows comparison is case-insensitive, but it still
+requires the current workspace to be the allowed root itself or a descendant.
+The state and retry directories remain under `%USERPROFILE%\.agentmemory`.
+
+After changing `hooks.json`, open `/hooks` in Codex and trust the four user
+hooks. A valid deployment must pass both `--check-path` for the DreamList root
+and a denied-parent-path test, then confirm that prompt, tool evidence, surfaced
+process messages, final answers, and `SessionEnd` recovery retain one session
+identifier without uploading hidden reasoning.
