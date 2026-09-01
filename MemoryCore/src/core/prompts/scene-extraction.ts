@@ -553,6 +553,14 @@ export function buildSceneExtractionPrompt(params: SceneExtractionPromptParams):
     : `### 📁 已有场景文件清单\n（当前无已有场景文件）\n`;
 
   const userPrompt = `**输出语言**：场景文件内容使用下方 New Memories List 中记忆的主导语言。
+
+## L1→L3 Complete Consolidation Skill v1（强制）
+- 本批最多只做必要的读取与 1-2 个场景文件写入；先完成落盘，不进行无界探索。
+- 项目、仓库、产品或业务主题不同即保持独立场景；禁止为了“叙事连贯”把无关主题合并。
+- 每个结论必须能追溯到 New Memories List 的明确事实；不得补造版本、数量、时间、身份或结果。
+- 重复记忆只合并证据，不重复堆叠文字；冲突信息保留时间和来源边界，不擅自覆盖。
+- 小批量增量默认 UPDATE/CREATE；除非有充分且明确证据，不删除、不跨场景搬迁、不大规模重写。
+- 即使信息稀疏，也必须对本批每条有效记忆完成归类并使用 write/edit 落盘；不要只输出分析。
 ${warningSection}
 ### 1️⃣ New Memories List
 ${memoriesJson}

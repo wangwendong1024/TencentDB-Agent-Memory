@@ -199,6 +199,13 @@ export class PipelineWorker {
 
   async start(): Promise<void> {
     if (this.destroyed || this.running) return;
+
+    const pauseValue = (process.env.PIPELINE_WORKER_PAUSED ?? "").trim().toLowerCase();
+    if (["1", "true", "yes", "on"].includes(pauseValue)) {
+      this.logger.warn(`${TAG} Paused by PIPELINE_WORKER_PAUSED; API remains available and no pipeline task will be consumed`);
+      return;
+    }
+
     this.running = true;
 
     this.logger.info(`${TAG} Starting (workerId=${this.config.workerId}, concurrency=${this.config.concurrency})`);
@@ -381,10 +388,9 @@ export class PipelineWorker {
       if (!acquired) {
         // 退避窗口内没抢到锁：重新入队而不是丢弃。
         //
-        // 为什么必须先 ACK 再以新 id 重投（而不是直接不 ACK 让 XPENDING 重投）：
-        // CR-1 已验证不ACK 会导致 stale recovery 无限重复认领同一 msgId，
-        // 耗尽 worker 槽位。这里 ACK 掉旧消息 + enqueue 一条新任务，
-        // 既保证不丢，又不依赖 pending 重投机制。
+        // 为什么必须先成功 enqueue 替代任务，再 ACK 旧消息：CR-1 已验证
+        // 不 ACK 会导致 stale recovery 无限重复认领同一 msgId，耗尽 worker
+        // 槽位；而先 ACK 又可能在 enqueue 失败时丢任务。
         //
         // lockRetryCount 防止无限循环：同一任务最多重排 MAX_LOCK_REQUEUE 次。
         const retryCount = Number((task.data as Record<string, unknown> | undefined)?.lockRetryCount ?? 0);
@@ -430,8 +436,9 @@ export class PipelineWorker {
         }
 
         if (msgId) {
-          try { await this.backend.ackTask(msgId); } catch { /* best effort */ }
+          await this.backend.ackTask(msgId);
         }
+        this.metrics.tasksRetried++;
         releasePermitOnce();
         return;
       }
@@ -616,6 +623,30 @@ export class PipelineWorker {
       // If L2 was skipped (no new L1 records), don't cascade to L3 or arm timer
       if ((task as any)._l2Skipped) {
         this.logger?.debug?.(`${TAG} [${task.instanceId}/${task.sessionId}] L2 skipped (no new data), not arming timer or enqueuing L3`);
+        return;
+      }
+
+      const latestCursor = (task as any)._l2LatestCursor as string | undefined;
+      if (latestCursor) {
+        await this.backend.updateSessionState(task.instanceId, task.sessionId, {
+          last_extraction_updated_time: latestCursor,
+        }, tid, aid);
+      }
+
+      if ((task as any)._l2HasMore) {
+        const deferred = ((task as any)._deferredEnqueue ??= []) as TaskPayload[];
+        deferred.push({
+          id: `L2-${task.instanceId}-${Date.now()}-drain`,
+          type: "L2",
+          instanceId: task.instanceId,
+          sessionId: task.sessionId,
+          teamId: tid,
+          agentId: aid,
+          priority: task.priority,
+          data: task.data ? { ...task.data, retryCount: 0, ...serializeTraceContext() } : { teamId: tid, agentId: aid, ...serializeTraceContext() },
+          createdAt: Date.now(),
+        });
+        this.logger?.debug?.(`${TAG} [${task.instanceId}/${task.sessionId}] L2 batch done → next L2 batch deferred`);
         return;
       }
 

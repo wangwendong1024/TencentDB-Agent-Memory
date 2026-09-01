@@ -20,14 +20,23 @@ services:
       TDAI_GATEWAY_API_KEY: ${MEMORY_CORE_GATEWAY_API_KEY:-}
       TDAI_DATA_DIR: /data/tdai-memory
       TDAI_LLM_BASE_URL: ${MEMORY_LLM_BASE_URL:?MEMORY_LLM_BASE_URL is required}
+      TDAI_LLM_PROVIDER: ${MEMORY_LLM_PROVIDER:-openai}
       TDAI_LLM_API_KEY: ${MEMORY_LLM_API_KEY:?MEMORY_LLM_API_KEY is required}
       TDAI_LLM_MODEL: ${MEMORY_LLM_MODEL:?MEMORY_LLM_MODEL is required}
       TDAI_LLM_MAX_TOKENS: ${MEMORY_LLM_MAX_TOKENS:-32000}
       TDAI_LLM_TIMEOUT_MS: ${MEMORY_LLM_TIMEOUT_MS:-300000}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-1}
+      PIPELINE_WORKER_PAUSED: ${PIPELINE_WORKER_PAUSED:-false}
       TDAI_CORS_ORIGINS: ${TDAI_CORS_ORIGINS:-}
       TDAI_MCP_ENABLED: ${TDAI_MCP_ENABLED:-false}
       TDAI_MCP_ALLOWED_ORIGINS: ${TDAI_MCP_ALLOWED_ORIGINS:-}
       TDAI_MCP_MAX_RESULT_CHARS: ${TDAI_MCP_MAX_RESULT_CHARS:-12000}
+      TDAI_MEMORY_SYSTEM_USER_ID: ${MEMORY_SYSTEM_USER_ID:-usr-sys-memory}
+      TDAI_MEMORY_SYSTEM_USER_KEY: ${MEMORY_SYSTEM_USER_KEY:?MEMORY_SYSTEM_USER_KEY is required}
+      NODE_USE_ENV_PROXY: "1"
+      HTTP_PROXY: ${CORE_HTTP_PROXY:-}
+      HTTPS_PROXY: ${CORE_HTTPS_PROXY:-}
+      NO_PROXY: ${CORE_NO_PROXY:-localhost,127.0.0.1,memory-core,memory-hub,proxy}
     security_opt:
       - no-new-privileges:true
 
@@ -83,6 +92,69 @@ services:
       KNOWLEDGE_AUTO_SYNC_ENABLED: ${KNOWLEDGE_AUTO_SYNC_ENABLED:-true}
       KNOWLEDGE_AUTO_SYNC_SCAN_INTERVAL_MIN: ${KNOWLEDGE_AUTO_SYNC_SCAN_INTERVAL_MIN:-1}
       KNOWLEDGE_AUTO_SYNC_MAX_CONCURRENT: ${KNOWLEDGE_AUTO_SYNC_MAX_CONCURRENT:-3}
+    security_opt:
+      - no-new-privileges:true
+
+
+  llm-proxy-config-init:
+    image: ${PROXY_IMAGE:?PROXY_IMAGE is required}
+    container_name: tdai-llm-proxy-config-init
+    restart: "no"
+    user: "0:0"
+    entrypoint: ["node", "-e"]
+    command:
+      - |
+        const fs = require("fs");
+        const required = ["PROXY_UPSTREAM_URL", "PROXY_UPSTREAM_API_KEY"];
+        const missing = required.filter((name) => !process.env[name]);
+        if (missing.length) throw new Error("Missing environment: " + missing.join(", "));
+        const config = {
+          server: { host: "0.0.0.0", port: 8097, forwardTimeoutMs: 600000 },
+          upstream: { url: process.env.PROXY_UPSTREAM_URL, apiKey: process.env.PROXY_UPSTREAM_API_KEY },
+          log: { file: "", level: "info", backend: "console" },
+          tdai: { enabled: false },
+          skill: { endpoint: "", serviceToken: "" },
+          knowledge: { enabled: false, endpoint: "", serviceToken: "", serviceId: "default", timeoutMs: 5000 },
+          auth: { enabled: false, url: "", timeoutMs: 5000 },
+          sessionInit: { enabled: false },
+          injection: { enabled: false, injectors: [] },
+          costGuard: { enabled: false },
+          redis: { enabled: false }
+        };
+        fs.mkdirSync("/generated", { recursive: true });
+        fs.writeFileSync("/generated/config.yaml", JSON.stringify(config, null, 2), { mode: 0o600 });
+        fs.chownSync("/generated/config.yaml", 10001, 10001);
+    environment:
+      PROXY_UPSTREAM_URL: ${PROXY_UPSTREAM_URL:?PROXY_UPSTREAM_URL is required}
+      PROXY_UPSTREAM_API_KEY: ${PROXY_UPSTREAM_API_KEY:?PROXY_UPSTREAM_API_KEY is required}
+    volumes:
+      - llm-proxy-config:/generated
+    security_opt:
+      - no-new-privileges:true
+
+  llm-proxy:
+    image: ${PROXY_IMAGE:?PROXY_IMAGE is required}
+    container_name: tdai-llm-proxy
+    restart: unless-stopped
+    depends_on:
+      llm-proxy-config-init:
+        condition: service_completed_successfully
+    networks:
+      tdai-memory-stack:
+        aliases:
+          - llm-proxy
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    volumes:
+      - llm-proxy-config:/data-config:ro
+    command:
+      - --config
+      - /data-config/config.yaml
+    environment:
+      NODE_USE_ENV_PROXY: "1"
+      HTTP_PROXY: ${LLM_PROXY_HTTP_PROXY:-}
+      HTTPS_PROXY: ${LLM_PROXY_HTTPS_PROXY:-}
+      NO_PROXY: ${LLM_PROXY_NO_PROXY:-localhost,127.0.0.1,memory-core,memory-hub,proxy,llm-proxy}
     security_opt:
       - no-new-privileges:true
 
@@ -194,6 +266,11 @@ services:
     command:
       - --config
       - /data-config/config.yaml
+    environment:
+      NODE_USE_ENV_PROXY: "1"
+      HTTP_PROXY: ${PROXY_HTTP_PROXY:-}
+      HTTPS_PROXY: ${PROXY_HTTPS_PROXY:-}
+      NO_PROXY: ${PROXY_NO_PROXY:-localhost,127.0.0.1,memory-core,memory-hub,proxy}
     security_opt:
       - no-new-privileges:true
 
@@ -210,3 +287,5 @@ volumes:
     name: tdai-proxy-config
   proxy-data:
     name: tdai-proxy-data
+  llm-proxy-config:
+    name: tdai-llm-proxy-config

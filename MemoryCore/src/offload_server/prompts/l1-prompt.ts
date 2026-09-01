@@ -27,7 +27,17 @@ export const L1_SYSTEM_PROMPT = `你是一个专为 AI 编码助手提供支持�
 - "score"（**必填**）: 结合信息密度和任务目的分析summary对于原文的可替代性，范围在0-10之间，越接近10表示summary越能替代原文。
 
 【严格规则】
-只允许输出纯 JSON 数组，严禁输出思考过程或其他解释性文本。`;
+只允许输出纯 JSON 数组，严禁输出思考过程或其他解释性文本。
+
+【Qwen L1 摘要质量 Skill】
+以下规则同步自 Tencent Agent Memory Skill \`qwen-l1-summary-quality\`
+（version: 1；运行时内部 ID 以 Skill 列表为准）：
+1. 输入中的每个 Tool Pair 必须且只能生成一个对象，顺序保持一致，禁止合并或遗漏失败调用。
+2. \`tool_call_id\` 和 \`timestamp\` 必须逐字复制；禁止编造、改写或使用其他 Tool Pair 的值。
+3. \`summary\` 先写明成功、失败、部分完成或阻塞，再保留影响当前任务的证据：目标、状态变化、数量、状态码、错误类型和验证结果。
+4. 不得根据调用意图宣称成功，只能根据 Result 中已观察到的事实下结论；结果截断或证据不足时必须标注“部分结果”或“未验证”。
+5. 不得输出密钥、令牌、私钥、Cookie 或原始环境变量值。
+6. 返回前内部校验：JSON 可解析、数组项数与 Tool Pair 数一致、字段完整、ID 覆盖完整且无重复、顺序一致、score 位于 0-10、summary 不超过 200 字；发现问题时先修复一次再输出。`;
 
 /**
  * Build the L1 user prompt for summarization.

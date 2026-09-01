@@ -2815,8 +2815,8 @@ export class TdaiGateway {
         let cursor: string | undefined;
         if (gateway.stateBackend) {
           const state = await gateway.stateBackend.getSessionState(instanceId, task.sessionId, teamId, agentId);
-          if (state?.l2_last_extraction_time) {
-            cursor = state.l2_last_extraction_time;
+          if (state?.last_extraction_updated_time) {
+            cursor = state.last_extraction_updated_time;
           }
         }
 
@@ -2842,6 +2842,8 @@ export class TdaiGateway {
         if (result.skipped) {
           (task as any)._l2Skipped = true;
         }
+        if (result.latestCursor) (task as any)._l2LatestCursor = result.latestCursor;
+        if (result.hasMore) (task as any)._l2HasMore = true;
 
         // Report credit + new scenes as memory
         if (gateway.quotaManager && !result.skipped) {

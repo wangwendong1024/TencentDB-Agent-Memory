@@ -35,11 +35,17 @@ install -d -m 700 \
   "$REPO_ROOT/runtime/data/memory-hub" \
   "$REPO_ROOT/runtime/data/memory-proxy" \
   "$REPO_ROOT/runtime/proxy-config" \
+  "$REPO_ROOT/runtime/llm-proxy-config" \
   "$REPO_ROOT/runtime/secrets"
 if [[ ! -e "$REPO_ROOT/runtime/secrets/github-token" ]]; then
   install -m 600 /dev/null "$REPO_ROOT/runtime/secrets/github-token"
 fi
-chmod 700 "$REPO_ROOT/runtime" "$REPO_ROOT/runtime/data" "$REPO_ROOT/runtime/proxy-config" "$REPO_ROOT/runtime/secrets"
+chmod 700 \
+  "$REPO_ROOT/runtime" \
+  "$REPO_ROOT/runtime/data" \
+  "$REPO_ROOT/runtime/proxy-config" \
+  "$REPO_ROOT/runtime/llm-proxy-config" \
+  "$REPO_ROOT/runtime/secrets"
 chmod 600 "$REPO_ROOT/runtime/secrets/github-token" "$ENV_FILE"
 
 compose=(
@@ -100,6 +106,8 @@ wait_for_container_health() {
 }
 
 wait_for_container_health "tdai-proxy-config-init"
+wait_for_container_health "tdai-llm-proxy-config-init"
+wait_for_container_health "tdai-llm-proxy"
 wait_for_health "memory-core" "http://127.0.0.1:${MEMORY_CORE_PORT:-18420}/health"
 ENV_FILE="$ENV_FILE" "$SCRIPT_DIR/init-admin.sh"
 /usr/bin/python3 "$SCRIPT_DIR/init-mcp-test-scope.py" "$ENV_FILE"

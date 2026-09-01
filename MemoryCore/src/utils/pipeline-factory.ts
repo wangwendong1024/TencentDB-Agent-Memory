@@ -18,6 +18,7 @@ import { MemoryPipelineManager } from "./pipeline-manager.js";
 import type { L2Runner, L3Runner } from "./pipeline-manager.js";
 import { SessionFilter } from "./session-filter.js";
 import { extractL1Memories } from "../core/record/l1-extractor.js";
+import { isLowValueProcessMemory } from "../core/record/l1-quality-gate.js";
 import { readConversationMessagesGroupedBySessionId } from "../core/conversation/l0-recorder.js";
 import type { ConversationMessage } from "../core/conversation/l0-recorder.js";
 import { CheckpointManager } from "./checkpoint.js";
@@ -707,6 +708,9 @@ export function createL2Runner(opts: {
    */
   checkpointLock?: import("./checkpoint.js").CheckpointLockOptions;
 }): L2Runner {
+  // Keep tool-using L2 calls small enough for compact/free models. The cursor is
+  // advanced only across this batch, and hasMore schedules the next durable task.
+  const L2_BATCH_SIZE = 16;
   const { pluginDataDir, cfg, openclawConfig, vectorStore, logger, instanceId, llmRunner, storage, checkpointLock } = opts;
   let profileBaseline = new Map<string, { version: number; contentMd5: string; createdAtMs: number }>();
 
@@ -767,8 +771,30 @@ export function createL2Runner(opts: {
       return;
     }
 
+    records.sort((a, b) => a.updatedAt.localeCompare(b.updatedAt) || a.id.localeCompare(b.id));
+    let sliceEnd = Math.min(L2_BATCH_SIZE, records.length);
+    if (sliceEnd < records.length) {
+      const boundary = records[sliceEnd - 1].updatedAt;
+      while (sliceEnd < records.length && records[sliceEnd].updatedAt === boundary) sliceEnd++;
+    }
+    const batchRecords = records.slice(0, sliceEnd);
+    const hasMore = batchRecords.length < records.length;
+    const latestCursor = batchRecords.reduce((latest, r) => r.updatedAt > latest ? r.updatedAt : latest, "");
+    const eligibleBatchRecords = batchRecords.filter((record) => !isLowValueProcessMemory(record.content));
+
+    if (eligibleBatchRecords.length < batchRecords.length) {
+      logger.info(
+        `${TAG} [L2] Quality gate isolated ${batchRecords.length - eligibleBatchRecords.length} low-value L1 record(s) ` +
+        `before scene extraction (batch=${batchRecords.length})`,
+      );
+    }
+    if (eligibleBatchRecords.length === 0) {
+      logger.info(`${TAG} [L2] Batch contained only isolated low-value L1 records; advancing cursor without L2 write`);
+      return { latestCursor: latestCursor || undefined, hasMore };
+    }
+
     const grouped = new Map<string, typeof records>();
-    for (const record of records) {
+    for (const record of eligibleBatchRecords) {
       const key = buildIsolationScope(record);
       const list = grouped.get(key) ?? [];
       list.push(record);
@@ -831,10 +857,16 @@ export function createL2Runner(opts: {
         layer: "l2",
       }));
       const extractResult = await extractor.extract(memories);
-      if (!(extractResult.success && extractResult.memoriesProcessed > 0)) continue;
+      if (!extractResult.success) {
+        throw new Error(`${TAG} [L2] Scene extraction failed for scope=${groupScope}; cursor was not advanced`);
+      }
+      if (extractResult.memoriesProcessed <= 0) {
+        throw new Error(`${TAG} [L2] Scene extraction processed zero memories for scope=${groupScope}; cursor was not advanced`);
+      }
       if (extractResult.emptyExtraction) {
         anyEmptyExtraction = true;
-        logger.warn(`${TAG} [L2] Extraction produced no file changes (empty run), skipping checkpoint increment`);
+        processedTotal += extractResult.memoriesProcessed;
+        logger.info(`${TAG} [L2] Extraction produced no file changes (duplicate/no-op batch); advancing the cursor without checkpoint increment`);
         continue;
       }
 
@@ -918,11 +950,10 @@ export function createL2Runner(opts: {
     }
 
     if (processedTotal > 0) {
-      const latestCursor = records.reduce((latest, r) => r.updatedAt > latest ? r.updatedAt : latest, "");
-      logger.debug?.(`${TAG} [L2] Extraction complete: processed=${processedTotal}, latestCursor=${latestCursor}`);
-      return { latestCursor: latestCursor || undefined };
+      logger.debug?.(`${TAG} [L2] Extraction complete: processed=${processedTotal}, latestCursor=${latestCursor}, hasMore=${hasMore}`);
+      return { latestCursor: latestCursor || undefined, hasMore };
     }
-    if (anyEmptyExtraction) return { skipped: true };
+    if (anyEmptyExtraction) return { latestCursor: latestCursor || undefined, hasMore };
   };
 }
 

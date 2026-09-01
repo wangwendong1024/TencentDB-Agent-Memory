@@ -1,0 +1,6 @@
+services:
+  memory-core:
+    image: tdai-memory-core:l1-quality-gate-v2-r2-20260828
+    environment:
+      WORKER_CONCURRENCY: "1"
+      PIPELINE_WORKER_PAUSED: "true"

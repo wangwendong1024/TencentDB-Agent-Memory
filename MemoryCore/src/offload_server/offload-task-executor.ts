@@ -174,31 +174,45 @@ export class OffloadTaskExecutor {
       throw err; // Let Worker retry (processing file remains for re-claim)
     }
 
-    // 4. Ensure all toolPairs are covered — fallback for missing entries
-    const parsedIds = new Set(newEntries.map((e) => e.tool_call_id));
-    // Build toolCallId → original timestamp map for reliable boundary matching
-    const tpTimestampMap = new Map<string, string>();
-    for (const tp of toolPairs) {
-      const id = tp.toolCallId as string;
-      if (id && tp.timestamp) tpTimestampMap.set(id, tp.timestamp as string);
-    }
-    // Overwrite entry timestamps with original tool pair timestamps (don't trust LLM output)
+    // 4. Reconcile model output against the input contract. Qwen can emit duplicate,
+    // unknown, reordered, or missing IDs even when the prompt is explicit. Keep the
+    // first valid entry per expected ID, restore input order/timestamps, and add a
+    // visible fallback for every omitted pair instead of silently losing evidence.
+    const expectedIds = new Set(
+      toolPairs.map((tp) => tp.toolCallId as string).filter(Boolean),
+    );
+    const parsedById = new Map<string, OffloadEntry>();
+    let rejectedCount = 0;
     for (const entry of newEntries) {
-      const origTs = tpTimestampMap.get(entry.tool_call_id);
-      if (origTs) entry.timestamp = origTs;
+      if (!expectedIds.has(entry.tool_call_id) || parsedById.has(entry.tool_call_id)) {
+        rejectedCount++;
+        continue;
+      }
+      parsedById.set(entry.tool_call_id, entry);
     }
+
+    const reconciledEntries: OffloadEntry[] = [];
+    let fallbackCount = 0;
     for (const tp of toolPairs) {
       const id = tp.toolCallId as string;
-      if (id && !parsedIds.has(id)) {
-        newEntries.push({
-          tool_call_id: id,
-          tool_call: (tp.toolName as string) ?? "",
-          summary: "[L1 parse incomplete]",
-          timestamp: (tp.timestamp as string) ?? new Date().toISOString(),
-          score: 2,
-          node_id: null,
-        });
-      }
+      if (!id) continue;
+      const parsed = parsedById.get(id);
+      const rawSummary = parsed?.summary?.trim() ?? "";
+      if (!parsed || !rawSummary) fallbackCount++;
+      reconciledEntries.push({
+        tool_call_id: id,
+        tool_call: parsed?.tool_call?.trim() || (tp.toolName as string) || "",
+        summary: rawSummary ? rawSummary.slice(0, 200) : "[L1 parse incomplete]",
+        timestamp: (tp.timestamp as string) || new Date().toISOString(),
+        score: parsed && rawSummary ? parsed.score : 2,
+        node_id: null,
+      });
+    }
+    newEntries = reconciledEntries;
+    if (rejectedCount > 0 || fallbackCount > 0) {
+      this.deps.logger.warn(
+        `[offload-server] L1 validation repaired output: rejected=${rejectedCount}, fallback=${fallbackCount}, expected=${expectedIds.size}`,
+      );
     }
 
     // 5. Write refs: store original tool result content for each pair

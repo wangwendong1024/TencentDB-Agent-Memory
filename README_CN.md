@@ -290,6 +290,7 @@ PersonaMem 检验Agent 能否在长期交互后正确理解和运用用户信息
 - [完整安装指南](./INSTALL_CN.md)（Memory Core + Hub + Proxy 一键部署）
 - [数据迁移工具（v2 → v3）](./MemoryCore/scripts/migrate-v2-to-v3/README_CN.md)（如果在用旧版并想迁移存量数据）
 - [MCP Agent 接入指南](./docs/MCP_AGENT_INTEGRATION_CN.md)（L0–L3 Chat Memory + Team/Agent/Session 隔离）
+- [L1 长期记忆质量门 Skill](./docs/L1_MEMORY_QUALITY_GATE_SKILL_CN.md)（工具过程过滤、确定性来源/优先级校验与分阶段回填验收）
 - [Knowledge OpenAPI](./MemoryKnowledge/openapi.yaml)
 - [Memory Hub Meta OpenAPI](./MemoryPanel/docs/api/meta-api.openapi.yaml)
 - **API 文档**：

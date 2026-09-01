@@ -175,6 +175,8 @@ export interface L2RunnerResult {
   latestCursor?: string;
   /** True if no new records were found and extraction was skipped. */
   skipped?: boolean;
+  /** More L1 records remain after the cursor returned by this batch. */
+  hasMore?: boolean;
 }
 
 /** L2 extraction runner — processes a single session's records. */

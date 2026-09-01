@@ -24,11 +24,9 @@ umask 077
 
 if [[ -s "$ADMIN_KEY_FILE" ]]; then
   admin_key="$(cat "$ADMIN_KEY_FILE")"
-  needs_initialization=0
 else
   random_part="$(openssl rand -base64 48 | LC_ALL=C tr -dc 'A-Za-z0-9' | head -c 32)"
   admin_key="sk-mem-${random_part}"
-  needs_initialization=1
 fi
 
 headers=(-H "Content-Type: application/json" -H "x-tdai-service-id: default")
@@ -39,7 +37,19 @@ fi
 tmp_body="$(mktemp)"
 trap 'rm -f "$tmp_body"' EXIT
 
-if ((needs_initialization)); then
+verify_admin_key() {
+  curl -sS -o /dev/null -w '%{http_code}' --max-time 10 \
+    -X POST "${headers[@]}" \
+    "http://127.0.0.1:${core_port}/v3/meta/auth/verify" \
+    -d "$(printf '{\"user_key\":\"%s\"}' "$admin_key")"
+}
+
+verify_status="$(verify_admin_key)"
+
+if [[ "$verify_status" != "200" ]]; then
+  # The host key file may survive while the Core metadata volume is recreated.
+  # init-admin is safe here because Core accepts it only when the user table is
+  # empty; a non-empty database returns 409 without changing existing users.
   payload="$(printf '{\"username\":\"%s\",\"user_key\":\"%s\"}' "$admin_username" "$admin_key")"
   status="$(curl -sS -o "$tmp_body" -w '%{http_code}' --max-time 15 \
     -X POST "${headers[@]}" \
@@ -47,18 +57,14 @@ if ((needs_initialization)); then
     -d "$payload")"
 
   if [[ "$status" != "200" ]]; then
-    echo "init-admin failed with HTTP $status" >&2
+    echo "admin key verification failed with HTTP $verify_status; recovery init-admin failed with HTTP $status" >&2
     exit 1
   fi
 
   printf '%s' "$admin_key" > "$ADMIN_KEY_FILE"
   chmod 600 "$ADMIN_KEY_FILE"
+  verify_status="$(verify_admin_key)"
 fi
-
-verify_status="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 \
-  -X POST "${headers[@]}" \
-  "http://127.0.0.1:${core_port}/v3/meta/auth/verify" \
-  -d "$(printf '{\"user_key\":\"%s\"}' "$admin_key")")"
 
 if [[ "$verify_status" != "200" ]]; then
   echo "admin key verification failed with HTTP $verify_status" >&2

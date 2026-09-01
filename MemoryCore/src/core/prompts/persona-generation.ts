@@ -308,6 +308,13 @@ export function buildPersonaPrompt(params: PersonaPromptParams): PersonaPromptRe
 
   const userPrompt = `**输出语言**：\`${targetFile}\` 使用下方变化场景内容的主导语言。
 
+## L1→L3 Complete Consolidation Skill v1（强制）
+- L3 只提炼跨场景反复出现、未来可复用且有明确证据的稳定事实、偏好和执行原则。
+- 不把仓库名、芯片、IP、版本、一次性故障或单次任务结果上升为用户身份或长期偏好。
+- 不同项目的事实不得混写成一个结论；证据不足或互相冲突时保留旧内容并省略新推断。
+- 增量更新必须保留仍有效的既有内容，只修正有新证据支持的段落；禁止因稀疏批次整体覆盖。
+- 在有限步骤内完成一次 write/edit；去重、压缩、落盘优先，不进行无界分析或额外文件读取。
+
 **⏰ 更新时间**: ${currentTime}
 **模式**: ${modeLabel}
 ${triggerSection}

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.tencentdb-agent-memory.qwen38-relay</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/bin/python3</string>
+        <string>/Users/hackintosh/Library/Application Support/TencentDBAgentMemory/qwen38-tcp-relay.py</string>
+        <string>--listen-host</string>
+        <string>127.0.0.1</string>
+        <string>--listen-port</string>
+        <string>18080</string>
+        <string>--target-host</string>
+        <string>192.168.22.66</string>
+        <string>--target-port</string>
+        <string>8080</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>5</integer>
+    <key>ProcessType</key>
+    <string>Background</string>
+    <key>StandardOutPath</key>
+    <string>/Users/hackintosh/Library/Logs/TencentDBAgentMemory/qwen38-relay.stdout.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/hackintosh/Library/Logs/TencentDBAgentMemory/qwen38-relay.stderr.log</string>
+</dict>
+</plist>

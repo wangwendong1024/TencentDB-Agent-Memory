@@ -288,6 +288,7 @@ PersonaMem tests whether an Agent can correctly understand and apply user inform
 - [Full Installation Guide](./INSTALL.md) (Memory Core + Hub + Proxy one-click deployment)
 - [Data Migration Tool (v2 → v3)](./MemoryCore/scripts/migrate-v2-to-v3/README.md) (if you're on an older release and want to migrate existing data)
 - [MCP Agent Integration](./docs/MCP_AGENT_INTEGRATION.md) (L0–L3 Chat Memory with Team/Agent/Session isolation)
+- [L1 Long-Term Memory Quality Gate Skill](./docs/L1_MEMORY_QUALITY_GATE_SKILL.md) (tool-process filtering, deterministic provenance/priority checks, and staged backfill acceptance)
 - [Knowledge OpenAPI](./MemoryKnowledge/openapi.yaml)
 - [Memory Hub Meta OpenAPI](./MemoryPanel/docs/api/meta-api.openapi.yaml)
 - **API Documentation**:

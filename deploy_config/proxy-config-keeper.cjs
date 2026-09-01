@@ -12,14 +12,48 @@ if (missing.length > 0) {
   throw new Error(`Missing environment: ${missing.join(", ")}`);
 }
 
+const configMode = process.env.PROXY_CONFIG_MODE || "memory";
+if (!new Set(["memory", "llm-only"]).has(configMode)) {
+  throw new Error(`Unsupported PROXY_CONFIG_MODE: ${configMode}`);
+}
+
+const defaultPort = configMode === "llm-only" ? 8097 : 8096;
+const listenPort = Number.parseInt(
+  process.env.PROXY_LISTEN_PORT || String(defaultPort),
+  10,
+);
+if (!Number.isInteger(listenPort) || listenPort < 1 || listenPort > 65535) {
+  throw new Error(`Invalid PROXY_LISTEN_PORT: ${process.env.PROXY_LISTEN_PORT}`);
+}
+
 const gatewayKey = process.env.MEMORY_CORE_GATEWAY_API_KEY || "local";
-const config = {
-  server: { host: "0.0.0.0", port: 8096, forwardTimeoutMs: 600000 },
+const commonConfig = {
+  server: { host: "0.0.0.0", port: listenPort, forwardTimeoutMs: 600000 },
   upstream: {
     url: process.env.PROXY_UPSTREAM_URL,
     apiKey: process.env.PROXY_UPSTREAM_API_KEY,
   },
   log: { file: "", level: "info", backend: "console" },
+};
+
+const config = configMode === "llm-only" ? {
+  ...commonConfig,
+  tdai: { enabled: false },
+  skill: { endpoint: "", serviceToken: "" },
+  knowledge: {
+    enabled: false,
+    endpoint: "",
+    serviceToken: "",
+    serviceId: "default",
+    timeoutMs: 5000,
+  },
+  auth: { enabled: false, url: "", timeoutMs: 5000 },
+  sessionInit: { enabled: false },
+  injection: { enabled: false, injectors: [] },
+  costGuard: { enabled: false },
+  redis: { enabled: false },
+} : {
+  ...commonConfig,
   tdai: {
     enabled: true,
     endpoint: "http://memory-core:8420",
@@ -80,7 +114,9 @@ function writeConfig(reason) {
     fs.writeFileSync(temporaryPath, expectedConfig, { mode: 0o600 });
     fs.chownSync(temporaryPath, 10001, 10001);
     fs.renameSync(temporaryPath, CONFIG_PATH);
-    console.log(`[proxy-config-keeper] configuration ready (${reason})`);
+    console.log(
+      `[proxy-config-keeper] ${configMode} configuration ready (${reason})`,
+    );
   } finally {
     if (fs.existsSync(temporaryPath)) {
       fs.unlinkSync(temporaryPath);

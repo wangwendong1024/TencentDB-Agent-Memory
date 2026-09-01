@@ -5,10 +5,13 @@ The macOS Docker Desktop path now uses `docker-compose.macos.yml`,
 `macos.env.example`, and `deploy-macos.sh`. All persistent mounts stay below
 the repository root. See `../docs/MCP_MACOS_DOCKER_COMPOSE_CN.md`.
 
-~~The Proxy configuration generator could finish as a one-shot container.~~
-On macOS, `tdai-proxy-config-init` is a persistent configuration keeper with
-`restart: unless-stopped`. It atomically creates and continuously verifies the
-shared Proxy configuration, and the Proxy waits for its healthy status.
+~~The Proxy configuration generators could finish as one-shot containers.~~
+On macOS, `tdai-proxy-config-init` and `tdai-llm-proxy-config-init` are
+persistent configuration keepers with `restart: unless-stopped`. They
+atomically create and continuously verify their shared Proxy configurations,
+and each Proxy waits for its keeper's healthy status. The LLM-only Proxy also
+overrides the image health check to use its configured port `8097` instead of
+the image default `8096`.
 
 Windows clients now install `install-windows-mcp-tunnel.ps1` once. The tunnel
 runs as a current-user Scheduled Task. ~~It relied only on Task Scheduler's

@@ -9,6 +9,9 @@ data:
   baseDir: /data/tdai-memory
 
 llm:
+  provider: "${TDAI_LLM_PROVIDER}"
+  proxy:
+    useMemorySystemUserKey: true
   baseUrl: "${TDAI_LLM_BASE_URL}"
   apiKey: "${TDAI_LLM_API_KEY}"
   model: "${TDAI_LLM_MODEL}"
@@ -60,3 +63,10 @@ skill:
       retryBackoffsMs: [5000, 15000]
   resources:
     maxResourceSizeBytes: 5000000
+
+metadata:
+  systemUser:
+    memory:
+      userId: "${TDAI_MEMORY_SYSTEM_USER_ID}"
+      displayName: "Memory System User"
+      userKey: "${TDAI_MEMORY_SYSTEM_USER_KEY}"

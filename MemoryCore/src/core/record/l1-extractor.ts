@@ -19,6 +19,7 @@ import { writeMemory, generateMemoryId } from "./l1-writer.js";
 import type { ExtractedMemory, MemoryRecord, MemoryType, DedupDecision } from "./l1-writer.js";
 import { CleanContextRunner } from "../../utils/clean-context-runner.js";
 import { sanitizeJsonForParse, shouldExtractL1 } from "../../utils/sanitize.js";
+import { evaluateL1MemoryCandidate } from "./l1-quality-gate.js";
 import type { IMemoryStore } from "../store/types.js";
 import type { EmbeddingService } from "../store/embedding.js";
 import { report } from "../report/reporter.js";
@@ -204,16 +205,30 @@ export async function extractL1Memories(params: {
     return { success: false, extractedCount: 0, storedCount: 0, records: [], sceneNames: [] };
   }
 
-  // Flatten all memories across scenes
+  // Flatten all memories across scenes. The LLM is only a proposer: a
+  // deterministic gate below must accept provenance, priority and durable value
+  // before any candidate can reach dedup or persistence.
   const allExtracted: ExtractedMemory[] = [];
   const sceneNames: string[] = [];
+  const allowedSourceMessageIds = new Set(newMessages.map((message) => message.id));
+  const qualityRejectCounts = new Map<string, number>();
 
   for (const scene of scenes) {
     sceneNames.push(scene.scene_name);
     for (const mem of scene.memories) {
       const memType = normalizeType(mem.type);
-      if (!memType) {
-        logger?.warn?.(`${TAG} Skipping memory with invalid type "${mem.type}"`);
+      const qualityDecision = evaluateL1MemoryCandidate({
+        content: mem.content,
+        type: memType,
+        priority: mem.priority,
+        sourceMessageIds: mem.source_message_ids,
+        allowedSourceMessageIds,
+      });
+      if (!qualityDecision.accepted) {
+        qualityRejectCounts.set(
+          qualityDecision.reason,
+          (qualityRejectCounts.get(qualityDecision.reason) ?? 0) + 1,
+        );
         continue;
       }
       allExtracted.push({
@@ -225,6 +240,13 @@ export async function extractL1Memories(params: {
         scene_name: scene.scene_name,
       });
     }
+  }
+
+  if (qualityRejectCounts.size > 0) {
+    logger?.info?.(
+      `${TAG} L1 deterministic quality gate rejected ${Array.from(qualityRejectCounts.values()).reduce((sum, count) => sum + count, 0)} candidate(s): ` +
+      Array.from(qualityRejectCounts.entries()).map(([reason, count]) => `${reason}=${count}`).join(", "),
+    );
   }
 
   logger?.debug?.(`${TAG} Total extracted memories: ${allExtracted.length} across ${scenes.length} scene(s)`);
@@ -569,8 +591,8 @@ function parseExtractionResult(raw: string, logger?: Logger): SceneSegment[] {
               .filter((m) => m && typeof m === "object" && typeof m.content === "string" && (m.content as string).length > 0)
               .map((m) => ({
                 content: String(m.content),
-                type: String(m.type ?? "episodic"),
-                priority: typeof m.priority === "number" ? m.priority : 50,
+                type: typeof m.type === "string" ? m.type : "",
+                priority: typeof m.priority === "number" ? m.priority : Number.NaN,
                 source_message_ids: Array.isArray(m.source_message_ids) ? m.source_message_ids.map(String) : [],
                 metadata: (m.metadata && typeof m.metadata === "object" ? m.metadata : {}) as Record<string, unknown>,
               }))

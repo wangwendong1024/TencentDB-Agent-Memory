@@ -13,6 +13,7 @@
     ├── data/memory-hub/                # Wiki、CodeGraph、Hub 数据
     ├── data/memory-proxy/              # Proxy 运行数据
     ├── proxy-config/                   # Proxy 生成配置
+    ├── llm-proxy-config/               # 仅转发 LLM Proxy 的生成配置
     ├── secrets/                        # 可选 GitHub 只读凭据
     └── mcp-scope.json                  # Team、Agent、Task、Session 标识，不含 key
 ```
@@ -29,7 +30,7 @@ chmod 700 deploy_config/deploy-macos.sh deploy_config/init-admin.sh
 DOCKER_BIN=/usr/local/bin/docker ./deploy_config/deploy-macos.sh
 ```
 
-脚本依次完成 MemoryCore MCP 镜像构建、Hub/Proxy 拉取、Compose 启动、常驻 Proxy 配置守护器检查、管理员初始化、Team/Agent/Task 创建、四个健康检查和 12 个 MCP Tool 的协议 smoke test。
+脚本依次完成 MemoryCore MCP 镜像构建、Hub/Proxy 拉取、Compose 启动、两个常驻 Proxy 配置守护器检查、LLM Proxy 健康检查、管理员初始化、Team/Agent/Task 创建、四个公开端点健康检查和 12 个 MCP Tool 的协议 smoke test。
 
 ### Proxy 配置守护容器
 
@@ -43,14 +44,23 @@ macOS Compose 现在要求 `tdai-proxy-config-init` 常驻：
 - `tdai-proxy` 等待守护容器达到 `healthy` 后才启动；
 - 守护进程不监听业务端口，也不会启动第二个 Proxy 实例。
 
+~~`tdai-llm-proxy-config-init` 仍是生成配置后退出的一次性容器。~~
+
+`tdai-llm-proxy-config-init` 现在复用同一个守护程序，以 `llm-only`
+模式常驻并维护 `runtime/llm-proxy-config/config.yaml`。`tdai-llm-proxy`
+等待该守护容器 `healthy` 后启动；其镜像默认探测 `8096`，Compose 已按
+实际监听端口覆盖为 `8097`，避免业务转发正常但状态显示 `unhealthy`。
+
 验收：
 
 ```bash
-/usr/local/bin/docker inspect tdai-proxy-config-init \
-  --format 'status={{.State.Status}} health={{.State.Health.Status}} restart={{.HostConfig.RestartPolicy.Name}}'
+for container in tdai-proxy-config-init tdai-llm-proxy-config-init tdai-llm-proxy; do
+  /usr/local/bin/docker inspect "$container" \
+    --format '{{.Name}} status={{.State.Status}} health={{.State.Health.Status}} restart={{.HostConfig.RestartPolicy.Name}}'
+done
 ```
 
-预期：`status=running health=healthy restart=unless-stopped`。
+预期：三个容器均为 `status=running health=healthy restart=unless-stopped`。
 
 查看状态：
 
