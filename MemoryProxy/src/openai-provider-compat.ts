@@ -27,17 +27,16 @@ export function rewriteOpenAiBodyForProvider(
     return { body, mode: null };
   }
 
-  if (tools.length === 1) {
-    const tool = tools[0] as {
+  for (const candidate of tools) {
+    const tool = candidate as {
       type?: unknown;
       function?: { name?: unknown };
     };
-    const name =
-      tool.type === "function" &&
+    const name = tool.type === "function" &&
       typeof tool.function?.name === "string" &&
       tool.function.name.length > 0
-        ? tool.function.name
-        : "";
+      ? tool.function.name
+      : "";
     if (name) {
       return {
         body: {

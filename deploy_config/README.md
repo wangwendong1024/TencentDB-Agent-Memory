@@ -23,9 +23,10 @@ Docker volume `MEMORY_CORE_VOLUME_NAME`, keeping WAL/checkpoint I/O inside
 Docker's Linux VM instead of the macOS `grpcfuse` bind mount.
 
 The repository Proxy includes a narrowly scoped SiliconFlow compatibility rule
-for `THUDM/GLM-Z1-9B-0414`: a single-function `tool_choice=required` request is
-sent as that named function, while a multi-function request is sent as `auto`.
-This avoids the provider's HTTP 200 response with an empty `choices` array;
+for `THUDM/GLM-Z1-9B-0414`: a `tool_choice=required` request pins the first
+valid function in request order as a named choice. Only a request without any
+valid function falls back to `auto`. This avoids the provider's HTTP 200
+response with an empty `choices` array and its multi-tool `auto` timeout;
 other providers, models, and tool-choice modes are left unchanged.
 
 Run `migrate-macos-core-data.sh` once, with Core stopped, when upgrading an

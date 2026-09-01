@@ -38,7 +38,7 @@ describe("SiliconFlow GLM-Z1 tool_choice compatibility", () => {
     expect(body).toEqual(snapshot);
   });
 
-  it("rewrites multiple tools to auto without mutating input", () => {
+  it("pins the first valid function when multiple tools are required", () => {
     const body = makeBody({
       tools: [
         { type: "function", function: { name: "first" } },
@@ -49,9 +49,12 @@ describe("SiliconFlow GLM-Z1 tool_choice compatibility", () => {
 
     const result = rewriteOpenAiBodyForProvider(body, TARGET);
 
-    expect(result).toMatchObject({ mode: "auto" });
+    expect(result).toMatchObject({ mode: "named" });
     expect(result.body).not.toBe(body);
-    expect(result.body.tool_choice).toBe("auto");
+    expect(result.body.tool_choice).toEqual({
+      type: "function",
+      function: { name: "first" },
+    });
     expect(body).toEqual(snapshot);
   });
 
@@ -62,6 +65,22 @@ describe("SiliconFlow GLM-Z1 tool_choice compatibility", () => {
 
     expect(result.mode).toBe("auto");
     expect(result.body.tool_choice).toBe("auto");
+  });
+
+  it("skips malformed entries and pins the next valid function", () => {
+    const body = makeBody({
+      tools: [
+        { type: "function", function: {} },
+        { type: "function", function: { name: "second" } },
+      ],
+    });
+
+    const result = rewriteOpenAiBodyForProvider(body, TARGET);
+
+    expect(result.mode).toBe("named");
+    expect(result.body.tool_choice).toEqual({
+      type: "function", function: { name: "second" },
+    });
   });
 
   it("does not rewrite another upstream host", () => {
