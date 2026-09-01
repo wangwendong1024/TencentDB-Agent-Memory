@@ -662,7 +662,7 @@ export async function handleV2Route(
 // ============================
 
 /**
- * Yield to the Node.js I/O phase after a synchronous SQLite L0 write.
+ * Yield to the Node.js I/O phase around synchronous SQLite L0 writes.
  *
  * `await` on SQLite's boolean return value only queues a microtask. A bulk
  * conversation/add request could therefore perform up to 100 synchronous
@@ -670,6 +670,40 @@ export async function handleV2Route(
  */
 export function yieldL0IngestTurn(): Promise<void> {
   return new Promise<void>((resolve) => setImmediate(resolve));
+}
+
+// One yield per request is insufficient when several bulk requests overlap:
+// all of their setImmediate callbacks can execute in the same check phase and
+// still create a long synchronous burst. Serialize writes per SQLite store so
+// at most one transaction runs before Node gets another I/O turn.
+const sqliteL0WriteTails = new WeakMap<IMemoryStore, Promise<void>>();
+
+async function upsertL0WithFairScheduling(
+  store: IMemoryStore,
+  record: L0Record,
+  embedding: Float32Array | undefined,
+): Promise<boolean> {
+  if (store.supportsDeferredEmbedding !== true) {
+    return await store.upsertL0(record, embedding);
+  }
+
+  const previous = sqliteL0WriteTails.get(store) ?? Promise.resolve();
+  const operation = previous
+    .then(() => yieldL0IngestTurn())
+    .then(() => store.upsertL0(record, embedding));
+  const settled = operation.then(
+    () => undefined,
+    () => undefined,
+  );
+  sqliteL0WriteTails.set(store, settled);
+
+  try {
+    return await operation;
+  } finally {
+    if (sqliteL0WriteTails.get(store) === settled) {
+      sqliteL0WriteTails.delete(store);
+    }
+  }
 }
 
 async function handleConversationAdd(body: unknown, auth: V2AuthContext, requestId: string, deps: V2RouterDeps): Promise<ApiResponseEnvelope> {
@@ -752,16 +786,9 @@ async function handleConversationAdd(body: unknown, auth: V2AuthContext, request
       try { emb = await embedding.embed(msg.content); } catch (e) { console.warn(`[v2-router] L0 embedding failed:`, e); }
     }
 
-    await store.upsertL0(record, emb);
+    await upsertL0WithFairScheduling(store, record, emb);
     acceptedIds.push(id);
     acceptedRecords.push(record);
-
-    // SQLite uses synchronous transactions. Yielding once per record bounds
-    // event-loop monopolization to a single message while preserving input
-    // order and the existing per-record durability contract.
-    if (store.supportsDeferredEmbedding === true) {
-      await yieldL0IngestTurn();
-    }
   }
 
   // Notify pipeline: trigger async L1 extraction (service mode).

@@ -71,6 +71,51 @@ describe("conversation/add SQLite event-loop fairness", () => {
     expect((result.data as { accepted_ids: string[] }).accepted_ids).toHaveLength(contents.length);
   });
 
+  it("serializes concurrent SQLite requests across I/O turns", async () => {
+    const written: string[] = [];
+    let writeSeenThisTurn = false;
+    const store = {
+      supportsDeferredEmbedding: true,
+      upsertL0(record: L0Record) {
+        expect(writeSeenThisTurn).toBe(false);
+        writeSeenThisTurn = true;
+        setImmediate(() => {
+          writeSeenThisTurn = false;
+        });
+        written.push(record.messageText);
+        return true;
+      },
+    } as unknown as IMemoryStore;
+
+    const aMessages = Array.from({ length: 8 }, (_, index) => `a-${index}`);
+    const bMessages = Array.from({ length: 8 }, (_, index) => `b-${index}`);
+    const [aResult, bResult] = await Promise.all([
+      handleConversationAdd(
+        {
+          session_id: "session-a",
+          messages: aMessages.map((content) => ({ role: "user", content })),
+        },
+        { apiKey: "test-only", serviceId: "default" },
+        "req-l0-a",
+        makeDeps(store),
+      ),
+      handleConversationAdd(
+        {
+          session_id: "session-b",
+          messages: bMessages.map((content) => ({ role: "assistant", content })),
+        },
+        { apiKey: "test-only", serviceId: "default" },
+        "req-l0-b",
+        makeDeps(store),
+      ),
+    ]);
+
+    expect(aResult.code).toBe(0);
+    expect(bResult.code).toBe(0);
+    expect(written.filter((content) => content.startsWith("a-"))).toEqual(aMessages);
+    expect(written.filter((content) => content.startsWith("b-"))).toEqual(bMessages);
+  });
+
   it("does not add a forced macrotask for asynchronous remote stores", async () => {
     let ioTurnReached = false;
     setImmediate(() => {
