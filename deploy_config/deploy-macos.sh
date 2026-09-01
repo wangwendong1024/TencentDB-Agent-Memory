@@ -7,6 +7,7 @@ ENV_FILE="${ENV_FILE:-$SCRIPT_DIR/.env}"
 DOCKER_BIN="${DOCKER_BIN:-/usr/local/bin/docker}"
 COMPOSE_FILE="$SCRIPT_DIR/docker-compose.yml"
 MACOS_COMPOSE_FILE="$SCRIPT_DIR/docker-compose.macos.yml"
+PIPELINE_PAUSED_COMPOSE_FILE="$SCRIPT_DIR/docker-compose.pipeline-paused.yml"
 
 if [[ ! -x "$DOCKER_BIN" ]]; then
   echo "Docker CLI is not executable: $DOCKER_BIN" >&2
@@ -24,6 +25,9 @@ set +a
 
 : "${TDAI_DEPLOY_ROOT:?TDAI_DEPLOY_ROOT is required}"
 : "${MEMORY_CORE_IMAGE:?MEMORY_CORE_IMAGE is required}"
+NPM_REGISTRY="${NPM_REGISTRY:-https://registry.npmmirror.com}"
+DOCKER_BUILD_HTTP_PROXY="${DOCKER_BUILD_HTTP_PROXY:-http://host.docker.internal:17899}"
+DOCKER_BUILD_NO_PROXY="${DOCKER_BUILD_NO_PROXY:-localhost,127.0.0.1,host.docker.internal}"
 
 if [[ "$TDAI_DEPLOY_ROOT" != "$REPO_ROOT" ]]; then
   echo "TDAI_DEPLOY_ROOT must equal the repository root: $REPO_ROOT" >&2
@@ -53,19 +57,33 @@ compose=(
   --env-file "$ENV_FILE"
   -f "$COMPOSE_FILE"
   -f "$MACOS_COMPOSE_FILE"
+  -f "$PIPELINE_PAUSED_COMPOSE_FILE"
 )
 
 "$DOCKER_BIN" version >/dev/null
 "$DOCKER_BIN" buildx version >/dev/null
 
 export DOCKER_BUILDKIT=1
+docker_build_args=(
+  --build-arg "NPM_REGISTRY=$NPM_REGISTRY"
+)
+if [[ -n "$DOCKER_BUILD_HTTP_PROXY" ]]; then
+  docker_build_args+=(
+    --build-arg "HTTP_PROXY=$DOCKER_BUILD_HTTP_PROXY"
+    --build-arg "HTTPS_PROXY=$DOCKER_BUILD_HTTP_PROXY"
+    --build-arg "NO_PROXY=$DOCKER_BUILD_NO_PROXY"
+  )
+fi
 tail -n +2 "$REPO_ROOT/MemoryCore/Dockerfile" | "$DOCKER_BIN" build \
   --file - \
+  "${docker_build_args[@]}" \
   --tag "$MEMORY_CORE_IMAGE" \
   "$REPO_ROOT/MemoryCore"
 
-"${compose[@]}" config >/dev/null
-"${compose[@]}" pull memory-hub proxy
+"${compose[@]}" config --quiet
+if [[ "${PULL_SHARED_IMAGES:-0}" == "1" ]]; then
+  "${compose[@]}" pull memory-hub proxy
+fi
 "${compose[@]}" up -d --remove-orphans
 
 wait_for_health() {

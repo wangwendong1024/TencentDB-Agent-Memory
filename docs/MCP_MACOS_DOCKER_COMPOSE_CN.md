@@ -30,7 +30,15 @@ chmod 700 deploy_config/deploy-macos.sh deploy_config/init-admin.sh
 DOCKER_BIN=/usr/local/bin/docker ./deploy_config/deploy-macos.sh
 ```
 
-脚本依次完成 MemoryCore MCP 镜像构建、Hub/Proxy 拉取、Compose 启动、两个常驻 Proxy 配置守护器检查、LLM Proxy 健康检查、管理员初始化、Team/Agent/Task 创建、四个公开端点健康检查和 12 个 MCP Tool 的协议 smoke test。
+脚本依次完成 MemoryCore MCP 镜像构建、~~Hub/Proxy 拉取~~按需 Hub/Proxy 拉取（仅 `PULL_SHARED_IMAGES=1` 时）、Compose 启动、两个常驻 Proxy 配置守护器检查、LLM Proxy 健康检查、管理员初始化、Team/Agent/Task 创建、四个公开端点健康检查和 12 个 MCP Tool 的协议 smoke test。
+
+脚本默认叠加 `docker-compose.pipeline-paused.yml`，强制
+`PIPELINE_WORKER_PAUSED=true` 和单并发。默认复用已安装的 Hub/Proxy
+镜像，避免普通重启意外漂移；只有显式设置 `PULL_SHARED_IMAGES=1` 才会
+刷新这两个共享镜像。
+
+Core 构建默认通过 `DOCKER_BUILD_HTTP_PROXY=http://host.docker.internal:17899`
+访问 `NPM_REGISTRY=https://registry.npmmirror.com`；两项均可在 `.env` 覆盖。
 
 ### Proxy 配置守护容器
 
@@ -67,7 +75,8 @@ done
 ```bash
 cd /Users/hackintosh/Documents/TencentDBAgentMemory/deploy_config
 /usr/local/bin/docker compose --env-file .env \
-  -f docker-compose.yml -f docker-compose.macos.yml ps
+  -f docker-compose.yml -f docker-compose.macos.yml \
+  -f docker-compose.pipeline-paused.yml ps
 ```
 
 访问地址：

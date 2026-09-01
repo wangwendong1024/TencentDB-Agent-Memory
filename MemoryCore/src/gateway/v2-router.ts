@@ -661,6 +661,17 @@ export async function handleV2Route(
 // L0 Conversation Handlers
 // ============================
 
+/**
+ * Yield to the Node.js I/O phase after a synchronous SQLite L0 write.
+ *
+ * `await` on SQLite's boolean return value only queues a microtask. A bulk
+ * conversation/add request could therefore perform up to 100 synchronous
+ * metadata + FTS transactions without letting health or metadata sockets run.
+ */
+export function yieldL0IngestTurn(): Promise<void> {
+  return new Promise<void>((resolve) => setImmediate(resolve));
+}
+
 async function handleConversationAdd(body: unknown, auth: V2AuthContext, requestId: string, deps: V2RouterDeps): Promise<ApiResponseEnvelope> {
   const parsed = conversationAddRequestSchema.safeParse(body);
   if (!parsed.success) return errorEnvelope(400, formatZodError(parsed.error), requestId);
@@ -744,6 +755,13 @@ async function handleConversationAdd(body: unknown, auth: V2AuthContext, request
     await store.upsertL0(record, emb);
     acceptedIds.push(id);
     acceptedRecords.push(record);
+
+    // SQLite uses synchronous transactions. Yielding once per record bounds
+    // event-loop monopolization to a single message while preserving input
+    // order and the existing per-record durability contract.
+    if (store.supportsDeferredEmbedding === true) {
+      await yieldL0IngestTurn();
+    }
   }
 
   // Notify pipeline: trigger async L1 extraction (service mode).

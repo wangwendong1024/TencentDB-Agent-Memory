@@ -46,10 +46,13 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 
 WORKDIR /build
 
+ARG NPM_REGISTRY=https://registry.npmmirror.com
+
 # node:22-slim 自带 npm@10.9.8 有 arborist "edgesOut" crash（干净
 # `npm install` 稳定报 `Cannot read properties of null (reading
 # 'edgesOut')`）。升到 11 规避，不影响其它构建行为。
-RUN npm install -g npm@11 --no-audit --no-fund
+RUN npm config set registry "$NPM_REGISTRY" && \
+    npm install -g npm@11 --no-audit --no-fund
 
 # Copy package metadata first to maximize Docker layer cache
 COPY package.json ./

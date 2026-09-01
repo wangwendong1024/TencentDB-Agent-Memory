@@ -1,8 +1,14 @@
 # DreamList Compose Deployment
 
 ~~This directory only documented the Ubuntu deployment path.~~
+~~The macOS Docker Desktop path used `docker-compose.macos.yml`,
+`macos.env.example`, and `deploy-macos.sh`.~~
 The macOS Docker Desktop path now uses `docker-compose.macos.yml`,
-`macos.env.example`, and `deploy-macos.sh`. All persistent mounts stay below
+`docker-compose.pipeline-paused.yml`, `macos.env.example`, and
+`deploy-macos.sh`. The deployment script always includes the paused overlay,
+so a restart cannot silently resume historical L1/L2/L3 consumption. Shared
+Hub/Proxy images are reused by default; set `PULL_SHARED_IMAGES=1` only for an
+intentional image refresh. All persistent mounts stay below
 the repository root. See `../docs/MCP_MACOS_DOCKER_COMPOSE_CN.md`.
 
 ~~The Proxy configuration generators could finish as one-shot containers.~~
