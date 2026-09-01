@@ -30,6 +30,13 @@ set +a
 NPM_REGISTRY="${NPM_REGISTRY:-https://registry.npmmirror.com}"
 DOCKER_BUILD_HTTP_PROXY="${DOCKER_BUILD_HTTP_PROXY:-http://host.docker.internal:17899}"
 DOCKER_BUILD_NO_PROXY="${DOCKER_BUILD_NO_PROXY:-localhost,127.0.0.1,host.docker.internal}"
+BUILD_MEMORY_CORE_IMAGE="${BUILD_MEMORY_CORE_IMAGE:-1}"
+BUILD_PROXY_IMAGE="${BUILD_PROXY_IMAGE:-0}"
+if [[ "$BUILD_MEMORY_CORE_IMAGE" != "0" && "$BUILD_MEMORY_CORE_IMAGE" != "1" ]] ||
+   [[ "$BUILD_PROXY_IMAGE" != "0" && "$BUILD_PROXY_IMAGE" != "1" ]]; then
+  echo "BUILD_MEMORY_CORE_IMAGE and BUILD_PROXY_IMAGE must be 0 or 1" >&2
+  exit 1
+fi
 
 if [[ "$TDAI_DEPLOY_ROOT" != "$REPO_ROOT" ]]; then
   echo "TDAI_DEPLOY_ROOT must equal the repository root: $REPO_ROOT" >&2
@@ -63,31 +70,42 @@ compose=(
 )
 
 "$DOCKER_BIN" version >/dev/null
-"$DOCKER_BIN" buildx version >/dev/null
-
-export DOCKER_BUILDKIT=1
-docker_build_args=(
-  --build-arg "NPM_REGISTRY=$NPM_REGISTRY"
-)
-if [[ -n "$DOCKER_BUILD_HTTP_PROXY" ]]; then
-  docker_build_args+=(
-    --build-arg "HTTP_PROXY=$DOCKER_BUILD_HTTP_PROXY"
-    --build-arg "HTTPS_PROXY=$DOCKER_BUILD_HTTP_PROXY"
-    --build-arg "NO_PROXY=$DOCKER_BUILD_NO_PROXY"
+docker_build_args=()
+if [[ "$BUILD_MEMORY_CORE_IMAGE" == "1" || "$BUILD_PROXY_IMAGE" == "1" ]]; then
+  "$DOCKER_BIN" buildx version >/dev/null
+  export DOCKER_BUILDKIT=1
+  docker_build_args=(
+    --build-arg "NPM_REGISTRY=$NPM_REGISTRY"
   )
+  if [[ -n "$DOCKER_BUILD_HTTP_PROXY" ]]; then
+    docker_build_args+=(
+      --build-arg "HTTP_PROXY=$DOCKER_BUILD_HTTP_PROXY"
+      --build-arg "HTTPS_PROXY=$DOCKER_BUILD_HTTP_PROXY"
+      --build-arg "NO_PROXY=$DOCKER_BUILD_NO_PROXY"
+    )
+  fi
 fi
-tail -n +2 "$REPO_ROOT/MemoryCore/Dockerfile" | "$DOCKER_BIN" build \
-  --file - \
-  "${docker_build_args[@]}" \
-  --tag "$MEMORY_CORE_IMAGE" \
-  "$REPO_ROOT/MemoryCore"
 
-if [[ "${BUILD_PROXY_IMAGE:-0}" == "1" ]]; then
+if [[ "$BUILD_MEMORY_CORE_IMAGE" == "1" ]]; then
+  tail -n +2 "$REPO_ROOT/MemoryCore/Dockerfile" | "$DOCKER_BIN" build \
+    --file - \
+    "${docker_build_args[@]}" \
+    --tag "$MEMORY_CORE_IMAGE" \
+    "$REPO_ROOT/MemoryCore"
+elif ! "$DOCKER_BIN" image inspect "$MEMORY_CORE_IMAGE" >/dev/null 2>&1; then
+  echo "Missing prebuilt Memory Core image: $MEMORY_CORE_IMAGE" >&2
+  exit 1
+fi
+
+if [[ "$BUILD_PROXY_IMAGE" == "1" ]]; then
   tail -n +2 "$REPO_ROOT/MemoryProxy/Dockerfile" | "$DOCKER_BIN" build \
     --file - \
     "${docker_build_args[@]}" \
     --tag "$PROXY_IMAGE" \
     "$REPO_ROOT/MemoryProxy"
+elif ! "$DOCKER_BIN" image inspect "$PROXY_IMAGE" >/dev/null 2>&1; then
+  echo "Missing prebuilt Memory Proxy image: $PROXY_IMAGE" >&2
+  exit 1
 fi
 
 if ! "$DOCKER_BIN" volume inspect "$MEMORY_CORE_VOLUME_NAME" >/dev/null 2>&1; then
@@ -115,7 +133,7 @@ fi
 "${compose[@]}" config --quiet
 if [[ "${PULL_SHARED_IMAGES:-0}" == "1" ]]; then
   pull_services=(memory-hub)
-  if [[ "${BUILD_PROXY_IMAGE:-0}" != "1" ]]; then
+  if [[ "$BUILD_PROXY_IMAGE" != "1" ]]; then
     pull_services+=(proxy)
   fi
   "${compose[@]}" pull "${pull_services[@]}"

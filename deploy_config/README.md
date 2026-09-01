@@ -9,10 +9,14 @@ The macOS Docker Desktop path now uses `docker-compose.macos.yml`,
 so a restart cannot silently resume historical L1/L2/L3 consumption. Shared
 Hub images are reused by default; set `PULL_SHARED_IMAGES=1` only for an
 intentional image refresh. A local Proxy build is never overwritten by that
-pull. Set `BUILD_PROXY_IMAGE=1` and give `PROXY_IMAGE` a
-versioned local tag to build the repository's MemoryProxy with the same npm
-mirror and Docker build proxy as Memory Core. The auth verifier sends its
-service token as `Authorization` only to `/v3/meta/auth/verify`; the runtime
+pull. Set `BUILD_MEMORY_CORE_IMAGE=1` or `BUILD_PROXY_IMAGE=1` to rebuild the
+corresponding versioned local image with the same npm mirror and Docker build
+proxy. After both images pass deployment acceptance, set their build flags to
+`0`; restart-only runs require the exact local tags and do not refill BuildKit
+cache. Both Proxy services mount `/tmp` as a bounded tmpfs so the tsx loader can
+start even when Docker's overlay storage is under pressure. The auth
+verifier sends its service token as `Authorization` only to
+`/v3/meta/auth/verify`; the runtime
 token is never committed.
 Memory Core SQLite uses the required external
 Docker volume `MEMORY_CORE_VOLUME_NAME`, keeping WAL/checkpoint I/O inside
