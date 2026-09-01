@@ -30,6 +30,7 @@ import {
   reportAnalyzerTrace,
   type ForwardTarget,
 } from "./guard-adapter.js";
+import { rewriteOpenAiBodyForProvider } from "./openai-provider-compat.js";
 import { hasCostGuardMarker, matchWhitelistEndpoint } from "./routes/whitelist.js";
 import { writeRequestLog } from "./requestLog.js";
 import { prepareUpstreamRequest, notifyUpstreamResponse } from "./request-prepare-adapter.js";
@@ -1420,7 +1421,18 @@ export async function handleChatCompletions(
     lf,
   });
 
-  const upstreamBody = buildUpstreamBody(body, target);
+  const builtUpstreamBody = buildUpstreamBody(body, target);
+  const compatibility = rewriteOpenAiBodyForProvider(
+    builtUpstreamBody,
+    target,
+  );
+  const upstreamBody = compatibility.body;
+  if (compatibility.mode) {
+    pipe.info(
+      "UPSTREAM_COMPAT",
+      `siliconflow_glm_z1_tool_choice mode=${compatibility.mode}`,
+    );
+  }
   // Retry headers: preserve original client headers (x-request-id, user-agent,
   // etc.), then force the primary upstream's auth — retry always goes to the
   // default upstream (never the alternate route), so its apiKey must be applied

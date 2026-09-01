@@ -16,8 +16,15 @@ service token as `Authorization` only to `/v3/meta/auth/verify`; the runtime
 token is never committed.
 Memory Core SQLite uses the required external
 Docker volume `MEMORY_CORE_VOLUME_NAME`, keeping WAL/checkpoint I/O inside
-Docker's Linux VM instead of the macOS `grpcfuse` bind mount. Run
-`migrate-macos-core-data.sh` once, with Core stopped, when upgrading an
+Docker's Linux VM instead of the macOS `grpcfuse` bind mount.
+
+The repository Proxy includes a narrowly scoped SiliconFlow compatibility rule
+for `THUDM/GLM-Z1-9B-0414`: a single-function `tool_choice=required` request is
+sent as that named function, while a multi-function request is sent as `auto`.
+This avoids the provider's HTTP 200 response with an empty `choices` array;
+other providers, models, and tool-choice modes are left unchanged.
+
+Run `migrate-macos-core-data.sh` once, with Core stopped, when upgrading an
 existing bind deployment. The migration refuses an existing destination and
 verifies hashes, counts, bytes, and every SQLite database before marking the
 volume ready. See `../docs/MCP_MACOS_DOCKER_COMPOSE_CN.md`.
