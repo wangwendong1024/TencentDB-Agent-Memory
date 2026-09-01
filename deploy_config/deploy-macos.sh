@@ -26,6 +26,7 @@ set +a
 : "${TDAI_DEPLOY_ROOT:?TDAI_DEPLOY_ROOT is required}"
 : "${MEMORY_CORE_IMAGE:?MEMORY_CORE_IMAGE is required}"
 : "${MEMORY_CORE_VOLUME_NAME:?MEMORY_CORE_VOLUME_NAME is required}"
+: "${PROXY_IMAGE:?PROXY_IMAGE is required}"
 NPM_REGISTRY="${NPM_REGISTRY:-https://registry.npmmirror.com}"
 DOCKER_BUILD_HTTP_PROXY="${DOCKER_BUILD_HTTP_PROXY:-http://host.docker.internal:17899}"
 DOCKER_BUILD_NO_PROXY="${DOCKER_BUILD_NO_PROXY:-localhost,127.0.0.1,host.docker.internal}"
@@ -81,6 +82,14 @@ tail -n +2 "$REPO_ROOT/MemoryCore/Dockerfile" | "$DOCKER_BIN" build \
   --tag "$MEMORY_CORE_IMAGE" \
   "$REPO_ROOT/MemoryCore"
 
+if [[ "${BUILD_PROXY_IMAGE:-0}" == "1" ]]; then
+  tail -n +2 "$REPO_ROOT/MemoryProxy/Dockerfile" | "$DOCKER_BIN" build \
+    --file - \
+    "${docker_build_args[@]}" \
+    --tag "$PROXY_IMAGE" \
+    "$REPO_ROOT/MemoryProxy"
+fi
+
 if ! "$DOCKER_BIN" volume inspect "$MEMORY_CORE_VOLUME_NAME" >/dev/null 2>&1; then
   echo "Missing external Core volume: $MEMORY_CORE_VOLUME_NAME" >&2
   echo "Run deploy_config/migrate-macos-core-data.sh once before deployment." >&2
@@ -105,7 +114,11 @@ fi
 
 "${compose[@]}" config --quiet
 if [[ "${PULL_SHARED_IMAGES:-0}" == "1" ]]; then
-  "${compose[@]}" pull memory-hub proxy
+  pull_services=(memory-hub)
+  if [[ "${BUILD_PROXY_IMAGE:-0}" != "1" ]]; then
+    pull_services+=(proxy)
+  fi
+  "${compose[@]}" pull "${pull_services[@]}"
 fi
 "${compose[@]}" up -d --remove-orphans
 

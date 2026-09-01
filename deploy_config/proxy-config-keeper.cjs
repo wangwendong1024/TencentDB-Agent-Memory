@@ -82,6 +82,7 @@ const config = configMode === "llm-only" ? {
     enabled: true,
     url: "http://memory-core:8420",
     timeoutMs: 5000,
+    serviceToken: gatewayKey,
   },
   sessionInit: {
     enabled: true,

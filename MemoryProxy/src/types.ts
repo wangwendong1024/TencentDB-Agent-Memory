@@ -645,6 +645,8 @@ export interface AuthConfig {
   url: string;
   /** Request timeout in ms. Default: 5000. */
   timeoutMs: number;
+  /** Optional Core gateway service token used only for auth/verify. */
+  serviceToken?: string;
 }
 
 /**
@@ -872,6 +874,7 @@ export interface RawYamlConfig {
     enabled?: boolean;
     url?: string;
     timeoutMs?: number;
+    serviceToken?: string;
   };
   systemUsers?: Partial<SystemUserEntry>[];
   admin?: {

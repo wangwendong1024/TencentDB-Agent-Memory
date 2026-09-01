@@ -7,8 +7,14 @@ The macOS Docker Desktop path now uses `docker-compose.macos.yml`,
 `docker-compose.pipeline-paused.yml`, `macos.env.example`, and
 `deploy-macos.sh`. The deployment script always includes the paused overlay,
 so a restart cannot silently resume historical L1/L2/L3 consumption. Shared
-Hub/Proxy images are reused by default; set `PULL_SHARED_IMAGES=1` only for an
-intentional image refresh. Memory Core SQLite uses the required external
+Hub images are reused by default; set `PULL_SHARED_IMAGES=1` only for an
+intentional image refresh. A local Proxy build is never overwritten by that
+pull. Set `BUILD_PROXY_IMAGE=1` and give `PROXY_IMAGE` a
+versioned local tag to build the repository's MemoryProxy with the same npm
+mirror and Docker build proxy as Memory Core. The auth verifier sends its
+service token as `Authorization` only to `/v3/meta/auth/verify`; the runtime
+token is never committed.
+Memory Core SQLite uses the required external
 Docker volume `MEMORY_CORE_VOLUME_NAME`, keeping WAL/checkpoint I/O inside
 Docker's Linux VM instead of the macOS `grpcfuse` bind mount. Run
 `migrate-macos-core-data.sh` once, with Core stopped, when upgrading an

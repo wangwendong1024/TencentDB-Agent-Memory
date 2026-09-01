@@ -24,6 +24,9 @@
 # ──────────────────────────────────────────────────────────────────────
 FROM node:22-slim AS deps-builder
 
+ARG NPM_REGISTRY=https://registry.npmmirror.com
+RUN npm config set registry "$NPM_REGISTRY"
+
 # 使用 Debian 官方 apt 源（deb.debian.org）。如构建缓慢，可在本地构建时替换为镜像源，例如：
 #   sed -i 's|deb.debian.org|mirrors.tencent.com|g' /etc/apt/sources.list.d/debian.sources
 
