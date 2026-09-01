@@ -6,9 +6,6 @@
   "engines": {
     "node": ">=22"
   },
-  "scarfSettings": {
-    "enabled": false
-  },
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
@@ -26,7 +23,6 @@
     "@hono/node-server": "^1.13.0",
     "dotenv": "^16.4.0",
     "hono": "^4.6.0",
-    "swagger-ui-dist": "5.32.12",
     "ulid": "^2.3.0",
     "zod": "^3.24.0"
   },
