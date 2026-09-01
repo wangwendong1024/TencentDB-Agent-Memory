@@ -25,6 +25,7 @@ set +a
 
 : "${TDAI_DEPLOY_ROOT:?TDAI_DEPLOY_ROOT is required}"
 : "${MEMORY_CORE_IMAGE:?MEMORY_CORE_IMAGE is required}"
+: "${MEMORY_CORE_VOLUME_NAME:?MEMORY_CORE_VOLUME_NAME is required}"
 NPM_REGISTRY="${NPM_REGISTRY:-https://registry.npmmirror.com}"
 DOCKER_BUILD_HTTP_PROXY="${DOCKER_BUILD_HTTP_PROXY:-http://host.docker.internal:17899}"
 DOCKER_BUILD_NO_PROXY="${DOCKER_BUILD_NO_PROXY:-localhost,127.0.0.1,host.docker.internal}"
@@ -80,6 +81,28 @@ tail -n +2 "$REPO_ROOT/MemoryCore/Dockerfile" | "$DOCKER_BIN" build \
   --tag "$MEMORY_CORE_IMAGE" \
   "$REPO_ROOT/MemoryCore"
 
+if ! "$DOCKER_BIN" volume inspect "$MEMORY_CORE_VOLUME_NAME" >/dev/null 2>&1; then
+  echo "Missing external Core volume: $MEMORY_CORE_VOLUME_NAME" >&2
+  echo "Run deploy_config/migrate-macos-core-data.sh once before deployment." >&2
+  exit 1
+fi
+volume_role="$("$DOCKER_BIN" volume inspect \
+  --format '{{ index .Labels "io.tencentdb.agentmemory.role" }}' \
+  "$MEMORY_CORE_VOLUME_NAME")"
+if [[ "$volume_role" != "memory-core" ]]; then
+  echo "Core volume has an invalid ownership label: $MEMORY_CORE_VOLUME_NAME" >&2
+  exit 1
+fi
+if ! "$DOCKER_BIN" run --rm \
+  --network none \
+  --entrypoint sh \
+  --volume "$MEMORY_CORE_VOLUME_NAME:/data:ro" \
+  "$MEMORY_CORE_IMAGE" \
+  -c 'test -s /data/vectors.db && test -f /data/.tdai-memory-volume-ready'; then
+  echo "Core volume is not seeded and verified: $MEMORY_CORE_VOLUME_NAME" >&2
+  exit 1
+fi
+
 "${compose[@]}" config --quiet
 if [[ "${PULL_SHARED_IMAGES:-0}" == "1" ]]; then
   "${compose[@]}" pull memory-hub proxy
@@ -133,6 +156,14 @@ wait_for_health "memory-panel" "http://127.0.0.1:${PANEL_PORT:-18125}/health"
 wait_for_health "memory-knowledge" "http://127.0.0.1:${KNOWLEDGE_PORT:-18424}/health"
 wait_for_health "memory-proxy" "http://127.0.0.1:${PROXY_PORT:-18096}/health"
 /usr/bin/python3 "$SCRIPT_DIR/mcp-smoke.py" "$ENV_FILE"
+
+core_mount="$("$DOCKER_BIN" inspect tdai-memory-core \
+  --format '{{range .Mounts}}{{if eq .Destination "/data/tdai-memory"}}{{.Type}}:{{.Name}}{{end}}{{end}}')"
+if [[ "$core_mount" != "volume:$MEMORY_CORE_VOLUME_NAME" ]]; then
+  echo "Unexpected Core data mount: $core_mount" >&2
+  exit 1
+fi
+echo "memory-core named volume check passed"
 
 "${compose[@]}" ps
 echo "TencentDB Agent Memory macOS stack and MCP smoke test passed."

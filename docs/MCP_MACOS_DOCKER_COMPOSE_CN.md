@@ -2,14 +2,16 @@
 
 ## 部署结果
 
-仓库根目录作为唯一持久化边界：
+Memory Core 的 SQLite/WAL 使用带校验标记的 external Docker named volume，
+避免 macOS Docker Desktop `grpcfuse` bind mount 在 WAL checkpoint 时产生
+I/O 错误。其余运行数据仍位于仓库根目录：
 
 ```text
 /Users/hackintosh/Documents/TencentDBAgentMemory/
 ├── deploy_config/.env                 # 0600，LLM 与网关密钥
 ├── deploy_config/.admin-key           # 0600，MCP 测试用户 key
 └── runtime/
-    ├── data/memory-core/               # Chat Memory、L1-L3、元数据
+    ├── data/memory-core/               # 首次迁移源与切换前离线回滚快照
     ├── data/memory-hub/                # Wiki、CodeGraph、Hub 数据
     ├── data/memory-proxy/              # Proxy 运行数据
     ├── proxy-config/                   # Proxy 生成配置
@@ -18,7 +20,17 @@
     └── mcp-scope.json                  # Team、Agent、Task、Session 标识，不含 key
 ```
 
-Compose 不使用 Docker named volume。删除容器或重启 Docker Desktop 不会删除以上目录中的数据。
+external named volume 不会因普通 `docker compose down` 删除；禁止使用
+`docker compose down -v` 或手工删除该卷。首次从旧 bind mount 升级时，
+Core 停止且源数据库完成一致性检查后执行：
+
+```bash
+cd /Users/hackintosh/Documents/TencentDBAgentMemory
+DOCKER_BIN=/usr/local/bin/docker ./deploy_config/migrate-macos-core-data.sh
+```
+
+迁移脚本拒绝复用或覆盖已有 volume，复制前后核对 SHA-256 manifest、文件数、
+逻辑字节和全部 SQLite `PRAGMA quick_check`，通过后才写就绪标记。
 
 ## 启动与验证
 
@@ -212,7 +224,7 @@ Model: deepseek-ai/DeepSeek-V4-Flash
 
 ## 停止与恢复
 
-停止容器但保留数据：
+停止容器但保留 external named volume：
 
 ```bash
 cd /Users/hackintosh/Documents/TencentDBAgentMemory/deploy_config
@@ -220,4 +232,6 @@ cd /Users/hackintosh/Documents/TencentDBAgentMemory/deploy_config
   -f docker-compose.yml -f docker-compose.macos.yml down
 ```
 
-重新启动时再次运行 `deploy-macos.sh`；初始化过程可重复执行，并复用现有 Team、Agent、Task 和数据目录。
+重新启动时再次运行 `deploy-macos.sh`；脚本会验证卷名、专用 label、就绪标记和
+容器实际 mount 类型，并复用现有 Team、Agent、Task 与数据。Docker Desktop
+“恢复出厂设置”会删除 VM 内的 volume，因此仍需定期导出离线备份。

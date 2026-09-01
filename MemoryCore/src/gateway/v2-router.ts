@@ -786,7 +786,26 @@ async function handleConversationAdd(body: unknown, auth: V2AuthContext, request
       try { emb = await embedding.embed(msg.content); } catch (e) { console.warn(`[v2-router] L0 embedding failed:`, e); }
     }
 
-    await upsertL0WithFairScheduling(store, record, emb);
+    const persisted = await upsertL0WithFairScheduling(store, record, emb);
+    if (!persisted) {
+      deps.logger.error(
+        `${TAG} L0 store write failed for session=${session_id}; ` +
+        `stopping batch at index=${index} accepted=${acceptedIds.length}`,
+      );
+      return errorEnvelope(
+        503,
+        "L0 store write failed; retry the unaccepted messages",
+        requestId,
+        {
+          retryable: true,
+          accepted_ids: acceptedIds,
+          accepted_versions: acceptedIds.map(() => "v1"),
+          accepted_count: acceptedIds.length,
+          failed_index: index,
+          total_count: acceptedIds.length,
+        },
+      );
+    }
     acceptedIds.push(id);
     acceptedRecords.push(record);
   }

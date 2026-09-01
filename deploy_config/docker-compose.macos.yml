@@ -2,9 +2,6 @@ services:
   memory-core:
     volumes:
       - type: bind
-        source: ${TDAI_DEPLOY_ROOT:?TDAI_DEPLOY_ROOT is required}/runtime/data/memory-core
-        target: /data/tdai-memory
-      - type: bind
         source: ${TDAI_DEPLOY_ROOT:?TDAI_DEPLOY_ROOT is required}/deploy_config/config/tdai-gateway.yaml
         target: /data/config/tdai-gateway.yaml
         read_only: true
@@ -100,3 +97,8 @@ services:
         source: ${TDAI_DEPLOY_ROOT:?TDAI_DEPLOY_ROOT is required}/runtime/llm-proxy-config
         target: /data-config
         read_only: true
+
+volumes:
+  memory-core-data:
+    external: true
+    name: ${MEMORY_CORE_VOLUME_NAME:?MEMORY_CORE_VOLUME_NAME is required}

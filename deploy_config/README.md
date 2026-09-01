@@ -8,8 +8,13 @@ The macOS Docker Desktop path now uses `docker-compose.macos.yml`,
 `deploy-macos.sh`. The deployment script always includes the paused overlay,
 so a restart cannot silently resume historical L1/L2/L3 consumption. Shared
 Hub/Proxy images are reused by default; set `PULL_SHARED_IMAGES=1` only for an
-intentional image refresh. All persistent mounts stay below
-the repository root. See `../docs/MCP_MACOS_DOCKER_COMPOSE_CN.md`.
+intentional image refresh. Memory Core SQLite uses the required external
+Docker volume `MEMORY_CORE_VOLUME_NAME`, keeping WAL/checkpoint I/O inside
+Docker's Linux VM instead of the macOS `grpcfuse` bind mount. Run
+`migrate-macos-core-data.sh` once, with Core stopped, when upgrading an
+existing bind deployment. The migration refuses an existing destination and
+verifies hashes, counts, bytes, and every SQLite database before marking the
+volume ready. See `../docs/MCP_MACOS_DOCKER_COMPOSE_CN.md`.
 
 ~~The Proxy configuration generators could finish as one-shot containers.~~
 On macOS, `tdai-proxy-config-init` and `tdai-llm-proxy-config-init` are

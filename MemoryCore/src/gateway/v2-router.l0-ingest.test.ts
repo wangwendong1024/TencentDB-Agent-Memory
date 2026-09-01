@@ -116,6 +116,56 @@ describe("conversation/add SQLite event-loop fairness", () => {
     expect(written.filter((content) => content.startsWith("b-"))).toEqual(bMessages);
   });
 
+  it("returns retryable 503 and stops the batch when SQLite reports a failed write", async () => {
+    const written: string[] = [];
+    const notifyPipeline = vi.fn();
+    const appendFile = vi.fn();
+    const reportMemoryAdded = vi.fn(async () => undefined);
+    const store = {
+      supportsDeferredEmbedding: true,
+      upsertL0(record: L0Record) {
+        written.push(record.messageText);
+        return written.length !== 2;
+      },
+    } as unknown as IMemoryStore;
+    const deps = makeDeps(store);
+    deps.notifyPipeline = notifyPipeline;
+    deps.deployMode = "standalone";
+    deps.getStorage = () => ({ appendFile }) as never;
+    deps.quotaManager = {
+      checkMemoryQuota: vi.fn(async () => ({ allowed: true, current: 0, limit: 100 })),
+      reportMemoryAdded,
+    } as never;
+
+    const result = await handleConversationAdd(
+      {
+        session_id: "session-write-failure",
+        messages: [
+          { role: "user", content: "persisted" },
+          { role: "assistant", content: "failed" },
+          { role: "user", content: "must-not-run" },
+        ],
+      },
+      { apiKey: "test-only", serviceId: "default" },
+      "req-l0-write-failure",
+      deps,
+    );
+
+    expect(result.code).toBe(503);
+    expect(result.message).toContain("retry");
+    expect(result.data).toMatchObject({
+      retryable: true,
+      accepted_count: 1,
+      failed_index: 1,
+      total_count: 1,
+    });
+    expect((result.data as { accepted_ids: string[] }).accepted_ids).toHaveLength(1);
+    expect(written).toEqual(["persisted", "failed"]);
+    expect(notifyPipeline).not.toHaveBeenCalled();
+    expect(appendFile).not.toHaveBeenCalled();
+    expect(reportMemoryAdded).not.toHaveBeenCalled();
+  });
+
   it("does not add a forced macrotask for asynchronous remote stores", async () => {
     let ioTurnReached = false;
     setImmediate(() => {
