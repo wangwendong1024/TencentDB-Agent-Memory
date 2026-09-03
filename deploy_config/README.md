@@ -301,7 +301,9 @@ The transcript cursor is stored in
 `~/.agentmemory/tencentdb-queue/`. Tool/process messages are bounded and split
 to respect the 8192-character L0 message contract, and every chunk carries the
 original event time so stage conclusions remain reconstructable in order.
-Every queued chunk also carries a deterministic message ID. The MCP tool schema
+Every queued chunk also carries a deterministic message ID derived from the
+source event identity, isolation scope, role, chunk position, and a SHA-256
+content digest. The MCP tool schema
 must preserve that ID through `/v3/conversation/add`; otherwise a retry receives
 a new server-generated ID and silently duplicates L0. Legacy queue files that
 predate stable IDs must be archived out of the live queue before re-enabling a

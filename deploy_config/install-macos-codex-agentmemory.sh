@@ -519,12 +519,13 @@ function attachStableMessageIds(input, event, sessionId, messages) {
   const stableSessionId = safeSessionId(sessionId);
   return messages.map((message, index) => ({
     id: `${MESSAGE_ID_PREFIX}${sha256(stableSerialize({
-      version: 1,
+      version: 2,
       session_id: stableSessionId,
       event,
       event_identity: eventIdentity,
       role: message.role,
       index,
+      content_sha256: sha256(message.content),
     })).slice(0, 40)}`,
     ...message,
   }));

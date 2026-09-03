@@ -197,9 +197,15 @@ test('distinguishes repeated prompts and honors stable generation ids', () => {
 
   const firstRetry = messagesOf(mapEvent({ ...base, generation_id: 'generation-one' }))[0];
   const secondRetry = messagesOf(mapEvent({ ...base, generation_id: 'generation-one' }))[0];
+  const sameGenerationDifferentContent = messagesOf(mapEvent({
+    ...base,
+    generation_id: 'generation-one',
+    prompt: '同一个 generation id 下的另一条真实消息。',
+  }))[0];
   const nextTurn = messagesOf(mapEvent({ ...base, generation_id: 'generation-two' }))[0];
   assert.equal(firstRetry.id, secondRetry.id);
   assert.equal(firstRetry.content, secondRetry.content);
+  assert.notEqual(firstRetry.id, sameGenerationDifferentContent.id);
   assert.notEqual(firstRetry.id, nextTurn.id);
 });
 
