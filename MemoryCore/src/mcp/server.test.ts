@@ -92,6 +92,45 @@ describe("Agent Memory MCP server", () => {
     expect(invoke).toHaveBeenCalledTimes(2);
   });
 
+  it("preserves a caller-supplied stable message id through the MCP boundary", async () => {
+    const invoke = vi.fn(async () => ({ accepted_count: 1 }));
+    const server = createAgentMemoryMcpServer(CONTEXT, { invoke }, 12_000);
+    const client = new Client({ name: "test-client", version: "1.0.0" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    cleanups.push(async () => {
+      await client.close();
+      await server.close();
+    });
+
+    const message = {
+      id: "hook_0123456789abcdef0123456789abcdef",
+      role: "user" as const,
+      content: "stable retry",
+      timestamp: "2026-09-03T00:00:00.000Z",
+    };
+    const result = await client.callTool({
+      name: "agent_memory_add_conversation",
+      arguments: { messages: [message] },
+    });
+
+    expect(result.isError).not.toBe(true);
+    expect(invoke).toHaveBeenCalledWith("/v3/conversation/add", {
+      session_id: "session-1",
+      messages: [message],
+    });
+
+    const invalid = await client.callTool({
+      name: "agent_memory_add_conversation",
+      arguments: {
+        messages: [{ ...message, id: "invalid id with spaces" }],
+      },
+    });
+    expect(invalid.isError).toBe(true);
+    expect(invoke).toHaveBeenCalledTimes(1);
+  });
+
   it("completes a real Streamable HTTP MCP handshake", async () => {
     let authorization = "";
     const nodeServer = http.createServer((req, res) => {

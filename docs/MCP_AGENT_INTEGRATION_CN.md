@@ -82,6 +82,11 @@ x-tdai-task-id: <task-id>          # 可选
 
 第一版不暴露任何删除工具。L1 原子记忆通常由异步抽取链路从 L0 生成；MCP 只提供已有 L1 的更新。
 
+`agent_memory_add_conversation.messages[].id` 可选，但需要重试的客户端应始终提供稳定 ID。
+MemoryCore 会原样校验并传递该 ID 到 L0 写入层，使相同请求的网络重试保持幂等；旧版无 ID
+离线队列不可直接批量重放，应先归档或经审核转换。ID 长度为 1–128 字符，只允许英文字母、
+数字、点、下划线和连字符（`[A-Za-z0-9._-]`）。
+
 ## Nginx 反向代理
 
 MemoryCore 可继续只监听内网/回环地址，由 Nginx 单独暴露 `/mcp`：

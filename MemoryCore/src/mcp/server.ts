@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
+import { conversationMessageIdSchema } from "../gateway/v2-schemas.js";
 import type { AgentMemoryCoreApi, AgentMemoryMcpContext } from "./types.js";
 
 const READ_ONLY: ToolAnnotations = {
@@ -149,6 +150,7 @@ export function createAgentMemoryMcpServer(
     inputSchema: {
       session_id: z.string().min(1).optional(),
       messages: z.array(z.object({
+        id: conversationMessageIdSchema.optional(),
         role: z.enum(["user", "assistant"]),
         content: z.string().min(1).max(8192),
         timestamp: z.string().datetime().optional(),

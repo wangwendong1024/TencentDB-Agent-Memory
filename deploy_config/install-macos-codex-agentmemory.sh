@@ -831,7 +831,18 @@ async function enqueueImport(body, sequence = 0) {
 async function quarantine(claimPath, fileName, reason) {
   await ensureQueueDirs();
   const safeReason = String(reason || 'invalid').toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || 'invalid';
-  try { await fs.rename(claimPath, path.join(QUARANTINE_DIR, `${fileName}.${safeReason}-${Date.now()}`)); } catch {}
+  await fs.rename(claimPath, path.join(QUARANTINE_DIR, `${fileName}.${safeReason}-${Date.now()}`));
+}
+
+function hasValidStableMessageIds(body) {
+  let payload;
+  try { payload = JSON.parse(body); } catch { return false; }
+  return Array.isArray(payload?.messages)
+    && payload.messages.length > 0
+    && payload.messages.every((message) => (
+      typeof message?.id === 'string'
+      && /^[A-Za-z0-9._-]{1,128}$/.test(message.id)
+    ));
 }
 
 function isPermanent(error) {
@@ -870,6 +881,11 @@ async function flushQueue() {
     }
     if (typeof record?.body !== 'string' || !record.body.trim()) {
       await quarantine(claimPath, fileName, 'empty-body');
+      result.quarantined += 1;
+      continue;
+    }
+    if (!hasValidStableMessageIds(record.body)) {
+      await quarantine(claimPath, fileName, 'missing-or-invalid-stable-message-id');
       result.quarantined += 1;
       continue;
     }

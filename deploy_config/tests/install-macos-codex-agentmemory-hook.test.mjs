@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
@@ -15,6 +16,7 @@ let tempRoot;
 let workspaceRoot;
 let hookFile;
 let configFile;
+let queueDir;
 
 function extractEmbeddedHook(installer) {
   const normalized = installer.replace(/\r\n/g, '\n');
@@ -35,6 +37,23 @@ function mapEvent(event) {
   assert.equal(run.status, 0, run.stderr || 'embedded Hook exited unsuccessfully');
   assert.equal(run.signal, null, run.stderr || 'embedded Hook was terminated');
   return JSON.parse(run.stdout);
+}
+
+async function runHook(argument) {
+  const child = spawn(process.execPath, [hookFile, argument], {
+    cwd: workspaceRoot,
+    env: { ...process.env, TDAI_MEMORY_SYNC_CONFIG: configFile },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.setEncoding('utf8');
+  child.stderr.setEncoding('utf8');
+  child.stdout.on('data', (chunk) => { stdout += chunk; });
+  child.stderr.on('data', (chunk) => { stderr += chunk; });
+  const exitCode = await new Promise((resolve) => child.on('close', resolve));
+  assert.equal(exitCode, 0, stderr);
+  return JSON.parse(stdout);
 }
 
 function toolEvent(overrides = {}) {
@@ -60,6 +79,7 @@ before(async () => {
   workspaceRoot = path.join(tempRoot, 'workspace');
   hookFile = path.join(tempRoot, 'dreamlist-agentmemory-observe.mjs');
   configFile = path.join(tempRoot, 'tencentdb-sync.json');
+  queueDir = path.join(tempRoot, 'queue');
   const keyFile = path.join(tempRoot, 'user-key');
   await mkdir(workspaceRoot, { recursive: true });
   await writeFile(keyFile, 'test-user-key\n', 'utf8');
@@ -73,7 +93,7 @@ before(async () => {
     agentId: 'agent-test',
     allowedRoots: [workspaceRoot],
     userKeyFile: keyFile,
-    queueDir: path.join(tempRoot, 'queue'),
+    queueDir,
     transcriptStateDir: path.join(tempRoot, 'transcript-state'),
     captureProcessMessages: true,
     captureToolEvents: true,
@@ -181,4 +201,45 @@ test('distinguishes repeated prompts and honors stable generation ids', () => {
   assert.equal(firstRetry.id, secondRetry.id);
   assert.equal(firstRetry.content, secondRetry.content);
   assert.notEqual(firstRetry.id, nextTurn.id);
+});
+
+test('quarantines a legacy batch and continues with the next stable-id batch', async () => {
+  let received = 0;
+  const server = createServer((request, response) => {
+    request.resume();
+    request.on('end', () => {
+      received += 1;
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({ code: 0, data: { accepted: 1 } }));
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address === 'object');
+    const config = JSON.parse(await readFile(configFile, 'utf8'));
+    config.hubUrl = `http://127.0.0.1:${address.port}`;
+    await writeFile(configFile, `${JSON.stringify(config, null, 2)}\n`, 'utf8');
+    await mkdir(queueDir, { recursive: true });
+
+    const baseRecord = { createdAt: new Date().toISOString(), attempts: 0 };
+    await writeFile(path.join(queueDir, '0001.json'), JSON.stringify({
+      ...baseRecord,
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'legacy' }] }),
+    }), 'utf8');
+    await writeFile(path.join(queueDir, '0002.json'), JSON.stringify({
+      ...baseRecord,
+      body: JSON.stringify({
+        messages: [{ id: 'codex-hook-0123456789abcdef0123456789abcdef01234567', role: 'user', content: 'stable' }],
+      }),
+    }), 'utf8');
+
+    assert.deepEqual(await runHook('--flush'), { sent: 1, pending: 0, quarantined: 1 });
+    assert.equal(received, 1);
+    const quarantined = await readdir(path.join(queueDir, 'quarantine'));
+    assert.equal(quarantined.length, 1);
+    assert.match(quarantined[0], /missing-or-invalid-stable-message-id/);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });

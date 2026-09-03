@@ -301,6 +301,13 @@ The transcript cursor is stored in
 `~/.agentmemory/tencentdb-queue/`. Tool/process messages are bounded and split
 to respect the 8192-character L0 message contract, and every chunk carries the
 original event time so stage conclusions remain reconstructable in order.
+Every queued chunk also carries a deterministic message ID. The MCP tool schema
+must preserve that ID through `/v3/conversation/add`; otherwise a retry receives
+a new server-generated ID and silently duplicates L0. Legacy queue files that
+predate stable IDs must be archived out of the live queue before re-enabling a
+long-running transport, rather than replayed repeatedly. Installed Hook workers
+also fail closed by moving any queued batch with a missing or invalid message ID
+to quarantine before opening the network transport.
 Passwords, tokens, cookies,
 private keys, and common credential formats are redacted before queueing.
 Hidden model reasoning is not exposed by Codex hooks and is deliberately not
