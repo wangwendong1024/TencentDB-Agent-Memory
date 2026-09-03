@@ -873,7 +873,10 @@ export class VectorStore implements IMemoryStore {
     // only the first durable occurrence of an exact source event, so a retry
     // that was historically assigned a fresh random record_id is never fed to
     // L1 again — even when the duplicate was recorded after the current cursor.
-    // Existing L0 rows remain untouched for audit/recovery purposes.
+    // Existing L0 rows remain untouched for audit/recovery purposes. Legacy
+    // rows without a trustworthy event timestamp (timestamp <= 0) must remain
+    // distinct: equal text alone cannot prove that two real messages are the
+    // same source event.
     const l0DedupRankedCte = `
       WITH ranked_l0 AS (
         SELECT
@@ -881,7 +884,8 @@ export class VectorStore implements IMemoryStore {
           role, message_text, recorded_at, timestamp,
           ROW_NUMBER() OVER (
             PARTITION BY session_key, session_id, team_id, task_id, user_id, agent_id,
-                         role, message_text, timestamp
+                         role, message_text, timestamp,
+                         CASE WHEN timestamp > 0 THEN '' ELSE record_id END
             ORDER BY recorded_at ASC, record_id ASC
           ) AS exact_event_rank
         FROM l0_conversations

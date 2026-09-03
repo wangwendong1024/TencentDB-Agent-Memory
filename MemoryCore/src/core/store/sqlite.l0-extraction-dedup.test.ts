@@ -81,4 +81,28 @@ describe("SQLite L0 extraction exact-event deduplication", () => {
 
     store.close();
   });
+
+  it("keeps same-text legacy rows distinct when their original timestamp is non-positive", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tdai-l0-dedup-missing-ts-"));
+    cleanupPaths.push(dir);
+    const store = new VectorStore(join(dir, "vectors.db"), 0);
+    store.init();
+
+    store.upsertL0(makeRecord("msg-zero-a", "same legacy text", "2026-09-01T14:53:01.000Z", 0), undefined);
+    store.upsertL0(makeRecord("msg-zero-b", "same legacy text", "2026-09-01T14:53:02.000Z", 0), undefined);
+    store.upsertL0(makeRecord("msg-negative", "same legacy text", "2026-09-01T14:53:03.000Z", -1), undefined);
+
+    const all = store.queryL0GroupedBySessionId("core-session", undefined, 20)
+      .flatMap((group) => group.messages);
+    expect(all.map((message) => message.id)).toEqual(["msg-zero-a", "msg-zero-b", "msg-negative"]);
+
+    const afterFirst = store.queryL0GroupedBySessionId(
+      "core-session",
+      Date.parse("2026-09-01T14:53:01.500Z"),
+      20,
+    ).flatMap((group) => group.messages);
+    expect(afterFirst.map((message) => message.id)).toEqual(["msg-zero-b", "msg-negative"]);
+
+    store.close();
+  });
 });
