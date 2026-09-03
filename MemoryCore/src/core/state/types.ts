@@ -101,10 +101,24 @@ export interface CaptureAtomicResult {
   conversationCount: number;
 }
 
+/** Exact durable L1 recovery scope approved by an operator. */
+export interface RecoveryReleaseTargetScope {
+  instanceId: string;
+  teamId: string;
+  agentId: string;
+  sessionId: string;
+}
+
 export interface ReleaseHeldTasksOptions {
   includeRecovery?: boolean;
   recoveryOnly?: boolean;
   maxTasks?: number;
+  /**
+   * Optional exact recovery scope. When present, the backend releases only the
+   * unique held recovery token for this complete four-dimensional scope. Exact
+   * release is intentionally limited to one task and requires a releaseId.
+   */
+  targetScope?: RecoveryReleaseTargetScope;
   /**
    * Stable operator operation id. When present, LocalStateBackend records the
    * normalized parameters and result in the same durable snapshot as the queue
@@ -132,6 +146,16 @@ export class ReleaseOperationConflictError extends Error {
     super(`release operation ${releaseId} was already completed with different parameters`);
     this.name = "ReleaseOperationConflictError";
     this.releaseId = releaseId;
+  }
+}
+
+export class RecoveryReleaseTargetError extends Error {
+  readonly targetScope: RecoveryReleaseTargetScope;
+
+  constructor(targetScope: RecoveryReleaseTargetScope, reason: string) {
+    super(`exact recovery target cannot be released: ${reason}`);
+    this.name = "RecoveryReleaseTargetError";
+    this.targetScope = { ...targetScope };
   }
 }
 

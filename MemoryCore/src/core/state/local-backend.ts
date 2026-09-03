@@ -13,9 +13,14 @@ import type {
   CaptureAtomicParams,
   CaptureAtomicResult,
   DownstreamRecoveryFenceScope,
+  RecoveryReleaseTargetScope,
   ReleaseHeldTasksOptions,
 } from "./types.js";
-import { DEFAULT_PIPELINE_STATE, ReleaseOperationConflictError } from "./types.js";
+import {
+  DEFAULT_PIPELINE_STATE,
+  RecoveryReleaseTargetError,
+  ReleaseOperationConflictError,
+} from "./types.js";
 import {
   chmodSync,
   existsSync,
@@ -60,6 +65,8 @@ interface ReleaseOperationRecord {
   recoveryOnly: boolean;
   /** null represents an unbounded release. */
   maxTasks: number | null;
+  /** Absent on durable records created before exact-scope release support. */
+  targetScope?: RecoveryReleaseTargetScope;
   released: number;
   completedAt: string;
 }
@@ -136,6 +143,13 @@ export class LocalStateBackend implements IStateBackend {
         || (typeof record.maxTasks === "number"
           && Number.isSafeInteger(record.maxTasks)
           && record.maxTasks > 0))
+      && (record.targetScope === undefined
+        || (this.isRecoveryReleaseTargetScope(record.targetScope)
+          && record.includeRecovery === true
+          && record.recoveryOnly === true
+          && record.maxTasks === 1
+          && typeof record.released === "number"
+          && record.released <= 1))
       && typeof record.released === "number"
       && Number.isSafeInteger(record.released) && record.released >= 0
       && typeof record.completedAt === "string" && record.completedAt.length > 0;
@@ -163,6 +177,47 @@ export class LocalStateBackend implements IStateBackend {
     return typeof scope.instanceId === "string" && scope.instanceId.length > 0
       && (scope.teamId === undefined || typeof scope.teamId === "string")
       && (scope.agentId === undefined || typeof scope.agentId === "string");
+  }
+
+  private isRecoveryReleaseTargetScope(value: unknown): value is RecoveryReleaseTargetScope {
+    if (!value || typeof value !== "object") return false;
+    const scope = value as Partial<RecoveryReleaseTargetScope>;
+    return [scope.instanceId, scope.teamId, scope.agentId, scope.sessionId].every((id) => (
+      typeof id === "string"
+      && id.length > 0
+      && id.length <= 256
+      && id === id.trim()
+      && !id.includes("\0")
+    ));
+  }
+
+  private normalizeRecoveryReleaseTargetScope(
+    value: RecoveryReleaseTargetScope,
+  ): RecoveryReleaseTargetScope {
+    const normalized = {
+      instanceId: typeof value?.instanceId === "string" ? value.instanceId.trim() : "",
+      teamId: typeof value?.teamId === "string" ? value.teamId.trim() : "",
+      agentId: typeof value?.agentId === "string" ? value.agentId.trim() : "",
+      sessionId: typeof value?.sessionId === "string" ? value.sessionId.trim() : "",
+    };
+    if (!this.isRecoveryReleaseTargetScope(normalized)) {
+      throw new Error(
+        "targetScope requires non-empty instanceId, teamId, agentId, and sessionId of at most 256 characters",
+      );
+    }
+    return normalized;
+  }
+
+  private recoveryReleaseTargetScopeKey(scope: RecoveryReleaseTargetScope): string {
+    return JSON.stringify([scope.instanceId, scope.teamId, scope.agentId, scope.sessionId]);
+  }
+
+  private sameRecoveryReleaseTargetScope(
+    left: RecoveryReleaseTargetScope | undefined,
+    right: RecoveryReleaseTargetScope | undefined,
+  ): boolean {
+    if (!left || !right) return left === right;
+    return this.recoveryReleaseTargetScopeKey(left) === this.recoveryReleaseTargetScopeKey(right);
   }
 
   private recoveryTaskProfileScope(task: TaskPayload): DownstreamRecoveryFenceScope {
@@ -833,15 +888,51 @@ export class LocalStateBackend implements IStateBackend {
       ? Number(options?.maxTasks)
       : Number.POSITIVE_INFINITY;
     const normalizedMaxTasks = Number.isFinite(maxTasks) ? maxTasks : null;
+    const targetScope = options?.targetScope === undefined
+      ? undefined
+      : this.normalizeRecoveryReleaseTargetScope(options.targetScope);
+    const targetScopeKey = targetScope
+      ? this.recoveryReleaseTargetScopeKey(targetScope)
+      : undefined;
+    if (targetScope && (!releaseId
+      || !includeRecovery
+      || !recoveryOnly
+      || normalizedMaxTasks !== 1)) {
+      throw new Error(
+        "targetScope release requires releaseId, includeRecovery=true, recoveryOnly=true, and maxTasks=1",
+      );
+    }
     if (releaseId) {
       const previous = this.releaseOperations.get(releaseId);
       if (previous) {
         if (previous.includeRecovery !== includeRecovery
           || previous.recoveryOnly !== recoveryOnly
-          || previous.maxTasks !== normalizedMaxTasks) {
+          || previous.maxTasks !== normalizedMaxTasks
+          || !this.sameRecoveryReleaseTargetScope(previous.targetScope, targetScope)) {
           throw new ReleaseOperationConflictError(releaseId);
         }
         return previous.released;
+      }
+    }
+    if (targetScope && targetScopeKey) {
+      const matchingHeld = Array.from(this.heldTasks.values()).filter((task) => (
+        this.isRecoveryL1Task(task) && this.l1ScopeKey(task) === targetScopeKey
+      ));
+      if (matchingHeld.length !== 1) {
+        throw new RecoveryReleaseTargetError(
+          targetScope,
+          matchingHeld.length === 0
+            ? "no unique held recovery task matches the complete scope"
+            : "multiple held recovery tasks match the complete scope",
+        );
+      }
+      const activeRecovery = this.findRecoveryTask(this.taskQueue, targetScopeKey)
+        ?? this.findRecoveryTask(this.inFlightTasks.values(), targetScopeKey);
+      if (activeRecovery) {
+        throw new RecoveryReleaseTargetError(
+          targetScope,
+          "a recovery task for the scope is already queued or in-flight",
+        );
       }
     }
     const previousQueue = this.taskQueue.slice();
@@ -852,6 +943,7 @@ export class LocalStateBackend implements IStateBackend {
     for (const [taskId, task] of this.heldTasks) {
       const isRecovery = this.isRecoveryL1Task(task);
       const scopeKey = this.l1ScopeKey(task);
+      if (targetScopeKey && scopeKey !== targetScopeKey) continue;
       if (!isRecovery && scopeKey) {
         const fenced = this.findRecoveryTask(this.taskQueue, scopeKey)
           ?? this.findRecoveryTask(this.inFlightTasks.values(), scopeKey)
@@ -887,6 +979,7 @@ export class LocalStateBackend implements IStateBackend {
         includeRecovery,
         recoveryOnly,
         maxTasks: normalizedMaxTasks,
+        ...(targetScope ? { targetScope: { ...targetScope } } : {}),
         released,
         completedAt: new Date().toISOString(),
       });
@@ -1219,7 +1312,10 @@ export class LocalStateBackend implements IStateBackend {
       if (!this.isReleaseOperationRecord(operation) || this.releaseOperations.has(operation.releaseId)) {
         throw new Error(`[local-state] Malformed or duplicate release operation: ${this.persistencePath}`);
       }
-      this.releaseOperations.set(operation.releaseId, { ...operation });
+      this.releaseOperations.set(operation.releaseId, {
+        ...operation,
+        ...(operation.targetScope ? { targetScope: { ...operation.targetScope } } : {}),
+      });
     }
     this.persistSnapshot();
 

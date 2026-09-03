@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LocalStateBackend } from "./local-backend.js";
 import type { TaskPayload } from "./types.js";
-import { ReleaseOperationConflictError } from "./types.js";
+import { RecoveryReleaseTargetError, ReleaseOperationConflictError } from "./types.js";
 
 const cleanupPaths: string[] = [];
 
@@ -213,6 +213,85 @@ describe("LocalStateBackend durable snapshots", () => {
     })).rejects.toBeInstanceOf(ReleaseOperationConflictError);
     expect((await second.listQueuedTasks()).map((entry) => entry.id)).toEqual(["recovery-one"]);
     expect((await second.listHeldTasks()).map((entry) => entry.id)).toEqual(["recovery-two"]);
+    await second.destroy();
+  });
+
+  it("releases only one exact held recovery scope and persists that scope in the idempotency ledger", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tdai-state-release-exact-scope-"));
+    cleanupPaths.push(dir);
+    const statePath = join(dir, "pipeline-state.json");
+    const distractor = {
+      ...task("recovery-distractor", 1),
+      sessionId: "session-distractor",
+      teamId: "team-other",
+      agentId: "agent-other",
+      data: { recoveryAwaitingApproval: true },
+    };
+    const target = {
+      ...task("recovery-exact-target", 2),
+      sessionId: "session-target",
+      teamId: "team-target",
+      agentId: "agent-target",
+      data: { recoveryAwaitingApproval: true },
+    };
+    const targetScope = {
+      instanceId: "default",
+      teamId: "team-target",
+      agentId: "agent-target",
+      sessionId: "session-target",
+    };
+
+    const first = new LocalStateBackend({ persistencePath: statePath });
+    await first.initialize();
+    await first.holdTask(distractor);
+    await first.holdTask(target);
+    expect(await first.releaseHeldTasks({
+      includeRecovery: true,
+      recoveryOnly: true,
+      maxTasks: 1,
+      releaseId: "release-exact-scope-1",
+      targetScope,
+    })).toBe(1);
+    expect((await first.listQueuedTasks()).map((entry) => entry.id))
+      .toEqual(["recovery-exact-target"]);
+    expect((await first.listHeldTasks()).map((entry) => entry.id))
+      .toEqual(["recovery-distractor"]);
+
+    const saved = JSON.parse(readFileSync(statePath, "utf8"));
+    expect(saved.releaseOperations).toEqual([expect.objectContaining({
+      releaseId: "release-exact-scope-1",
+      released: 1,
+      targetScope,
+    })]);
+    await first.destroy();
+
+    const second = new LocalStateBackend({ persistencePath: statePath });
+    await second.initialize();
+    expect(await second.releaseHeldTasks({
+      includeRecovery: true,
+      recoveryOnly: true,
+      maxTasks: 1,
+      releaseId: "release-exact-scope-1",
+      targetScope,
+    })).toBe(1);
+    await expect(second.releaseHeldTasks({
+      includeRecovery: true,
+      recoveryOnly: true,
+      maxTasks: 1,
+      releaseId: "release-exact-scope-1",
+      targetScope: { ...targetScope, sessionId: "session-other" },
+    })).rejects.toBeInstanceOf(ReleaseOperationConflictError);
+    await expect(second.releaseHeldTasks({
+      includeRecovery: true,
+      recoveryOnly: true,
+      maxTasks: 1,
+      releaseId: "release-exact-scope-missing",
+      targetScope: { ...targetScope, sessionId: "session-missing" },
+    })).rejects.toBeInstanceOf(RecoveryReleaseTargetError);
+    expect((await second.listQueuedTasks()).map((entry) => entry.id))
+      .toEqual(["recovery-exact-target"]);
+    expect((await second.listHeldTasks()).map((entry) => entry.id))
+      .toEqual(["recovery-distractor"]);
     await second.destroy();
   });
 

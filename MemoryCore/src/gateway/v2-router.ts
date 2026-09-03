@@ -23,7 +23,10 @@ import { createScopedStorageAdapter, type StorageAdapter } from "../core/storage
 import { StoragePaths } from "../core/storage/types.js";
 import type { Logger } from "../core/types.js";
 import type { IStateBackend, TaskPayload } from "../core/state/types.js";
-import { ReleaseOperationConflictError } from "../core/state/types.js";
+import {
+  RecoveryReleaseTargetError,
+  ReleaseOperationConflictError,
+} from "../core/state/types.js";
 import type { PipelineWorker } from "../services/pipeline-worker.js";
 import { executeMemorySearch } from "../core/tools/memory-search.js";
 import { executeConversationSearch } from "../core/tools/conversation-search.js";
@@ -65,6 +68,7 @@ import {
   taskGetRequestSchema,
   taskUpdateRequestSchema,
   taskBatchDeleteRequestSchema,
+  pipelineRecoveryReleaseRequestSchema,
   formatZodError,
   resolveIsolation,
   type ApiResponseEnvelope,
@@ -2462,27 +2466,20 @@ async function handlePipelineStatus(
 
 export async function handlePipelineRecoveryRelease(
   body: unknown,
-  _auth: V2AuthContext,
+  auth: V2AuthContext,
   requestId: string,
   deps: V2RouterDeps,
 ): Promise<ApiResponseEnvelope> {
   if (deps.deployMode !== "standalone") return errorEnvelope(404, "Not found", requestId);
-  if (!body || typeof body !== "object" || Array.isArray(body)) {
-    return errorEnvelope(400, "Request body must be an object", requestId);
-  }
-  const releaseIdRaw = (body as { release_id?: unknown }).release_id;
-  if (typeof releaseIdRaw !== "string"
-    || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(releaseIdRaw.trim())) {
+  const parsed = pipelineRecoveryReleaseRequestSchema.safeParse(body);
+  if (!parsed.success) return errorEnvelope(400, formatZodError(parsed.error), requestId);
+  const { release_id: releaseId, max_sessions: maxSessions, target_scope: targetScope } = parsed.data;
+  if (targetScope && targetScope.instance_id !== auth.serviceId) {
     return errorEnvelope(
-      400,
-      "release_id is required and must be a safe non-empty string of at most 128 characters",
+      403,
+      "target_scope.instance_id must match the authenticated service id",
       requestId,
     );
-  }
-  const releaseId = releaseIdRaw.trim();
-  const maxSessions = Number((body as { max_sessions?: unknown }).max_sessions ?? 1);
-  if (!Number.isSafeInteger(maxSessions) || maxSessions < 1 || maxSessions > 100) {
-    return errorEnvelope(400, "max_sessions must be an integer between 1 and 100", requestId);
   }
   if (!deps.stateBackend?.releaseHeldTasks) {
     return errorEnvelope(503, "State backend does not support durable recovery release", requestId);
@@ -2493,11 +2490,20 @@ export async function handlePipelineRecoveryRelease(
       recoveryOnly: true,
       maxTasks: maxSessions,
       releaseId,
+      ...(targetScope ? {
+        targetScope: {
+          instanceId: targetScope.instance_id,
+          teamId: targetScope.team_id,
+          agentId: targetScope.agent_id,
+          sessionId: targetScope.session_id,
+        },
+      } : {}),
     });
     return successEnvelope({
       release_id: releaseId,
       released,
       approved_max_sessions: maxSessions,
+      ...(targetScope ? { target_scope: targetScope } : {}),
     }, requestId);
   } catch (error) {
     if (error instanceof ReleaseOperationConflictError) {
@@ -2506,6 +2512,9 @@ export async function handlePipelineRecoveryRelease(
         "release_id was already used with different release parameters",
         requestId,
       );
+    }
+    if (error instanceof RecoveryReleaseTargetError) {
+      return errorEnvelope(409, error.message, requestId);
     }
     throw error;
   }

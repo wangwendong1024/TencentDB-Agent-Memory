@@ -159,6 +159,46 @@ export const coreCountRequestSchema = z.object({});
 export type CoreCountRequest = z.infer<typeof coreCountRequestSchema>;
 
 // ============================
+// Pipeline recovery operator release
+// ============================
+
+const pipelineRecoveryScopeIdSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(256)
+  .refine((id) => !id.includes("\0"), "scope id must not contain NUL");
+
+export const pipelineRecoveryTargetScopeSchema = z.object({
+  instance_id: pipelineRecoveryScopeIdSchema,
+  team_id: pipelineRecoveryScopeIdSchema,
+  agent_id: pipelineRecoveryScopeIdSchema,
+  session_id: pipelineRecoveryScopeIdSchema,
+}).strict();
+
+export const pipelineRecoveryReleaseRequestSchema = z.object({
+  release_id: z
+    .string()
+    .trim()
+    .regex(
+      /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/,
+      "release_id must be a safe non-empty string of at most 128 characters",
+    ),
+  // Coercion preserves the previous handler's acceptance of numeric strings.
+  max_sessions: z.coerce.number().int().min(1).max(100).default(1),
+  target_scope: pipelineRecoveryTargetScopeSchema.optional(),
+}).superRefine((request, ctx) => {
+  if (request.target_scope && request.max_sessions !== 1) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["max_sessions"],
+      message: "exact target_scope release requires max_sessions=1",
+    });
+  }
+});
+export type PipelineRecoveryReleaseRequest = z.infer<typeof pipelineRecoveryReleaseRequestSchema>;
+
+// ============================
 // Override: atomic response version exposure
 // ============================
 

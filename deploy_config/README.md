@@ -81,15 +81,22 @@ again:
 ```bash
 /usr/local/bin/docker exec tdai-memory-core \
   node /app/scripts/release-pipeline-recovery.mjs \
-    --release-id recovery-20260903-batch-001 --max-sessions 1
+    --release-id recovery-20260903-batch-001 --max-sessions 1 \
+    --instance-id default --team-id team-reviewed \
+    --agent-id agent-reviewed --session-id session-reviewed
 ```
 
 The operator must choose a new `--release-id` for each newly approved batch and
-reuse that exact id and limit for every retry. The helper creates its mode-`0600`
-pending operation before calling Core; Core
+reuse that exact id, limit, and four-part scope for every retry. Exact-scope mode
+requires `--max-sessions 1`; Core verifies that exactly one matching recovery task
+is held and that no same-scope recovery is already queued or in flight before it
+changes durable state. The complete scope is stored in both the Core idempotency
+ledger and the helper receipt. The helper creates its mode-`0600` pending operation before calling Core; Core
 replays the recorded result for identical parameters and returns `409` if the
-id is reused with a different limit. Success is recorded in an immutable
+id is reused with a different limit or scope. Success is recorded in an immutable
 receipt before the pending file is removed.
+Calls without scope flags remain supported for compatibility, but select held
+recovery tasks by queue order and should not be used for targeted recovery.
 If Core stops with an approved recovery L1 still in flight, restart reconciliation
 returns that exact scope to held (coalescing any queued retry) and requires a new
 reviewed release id before it can run again.

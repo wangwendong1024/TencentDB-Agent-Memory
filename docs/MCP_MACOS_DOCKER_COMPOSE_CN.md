@@ -89,13 +89,18 @@ L1 批次，若仍有积压就再次 held，等待下一次审批。
 ```bash
 /usr/local/bin/docker exec tdai-memory-core \
   node /app/scripts/release-pipeline-recovery.mjs \
-    --release-id recovery-20260903-batch-001 --max-sessions 1
+    --release-id recovery-20260903-batch-001 --max-sessions 1 \
+    --instance-id default --team-id team-reviewed \
+    --agent-id agent-reviewed --session-id session-reviewed
 ```
 
 每个新审批批次必须由操作员指定一个新的 `--release-id`；重试必须复用完全相同的 ID
-和上限。helper 会先以 `0600` 权限持久化 pending 操作；Core 对同 ID、同参数返回已记录
-结果，同 ID 改变放行上限则返回
+、上限和四维 scope。精确 scope 模式强制 `--max-sessions 1`；Core 会先确认该四维 scope
+恰好存在一个 held recovery，且同 scope 没有 queued/in-flight recovery，然后才修改持久化
+状态。完整 scope 同时写入 Core 幂等 ledger 和 helper receipt。helper 会先以 `0600` 权限
+持久化 pending 操作；Core 对同 ID、同参数返回已记录结果，同 ID 改变放行上限或 scope 则返回
 `409`。成功后先写不可变 receipt，再移除 pending，避免响应不确定时重复放量。
+不带 scope 参数的旧调用仍兼容，但会按 held 队列顺序选择，不应用于定向恢复。
 若 Core 停止时某个已审批 recovery L1 仍在 in-flight，重启会把该精确 scope（连同可能
 存在的 queued retry）合并回 held；再次执行必须使用一个新审批的 release ID。
 

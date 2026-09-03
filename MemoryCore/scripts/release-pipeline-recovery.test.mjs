@@ -17,10 +17,23 @@ import { fileURLToPath } from "node:url";
 
 const scriptPath = fileURLToPath(new URL("./release-pipeline-recovery.mjs", import.meta.url));
 
-function run(dataDir, port, maxSessions = 1, releaseId = "release-test-operation") {
+function run(
+  dataDir,
+  port,
+  maxSessions = 1,
+  releaseId = "release-test-operation",
+  options = {},
+) {
   return new Promise((resolve, reject) => {
     const args = [scriptPath, "--max-sessions", String(maxSessions)];
     if (typeof releaseId === "string") args.push("--release-id", releaseId);
+    const targetScope = options.targetScope;
+    if (targetScope?.instance_id !== undefined) {
+      args.push("--instance-id", targetScope.instance_id);
+    }
+    if (targetScope?.team_id !== undefined) args.push("--team-id", targetScope.team_id);
+    if (targetScope?.agent_id !== undefined) args.push("--agent-id", targetScope.agent_id);
+    if (targetScope?.session_id !== undefined) args.push("--session-id", targetScope.session_id);
     const child = spawn(process.execPath, args, {
       env: {
         ...process.env,
@@ -314,6 +327,85 @@ test("a late second invocation with the same explicit id reuses receipt without 
     assert.equal(JSON.parse(second.stdout).receiptReused, true);
   } finally {
     await close(server);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("exact-scope release persists scope in request and receipt and reuses it idempotently", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "tdai-recovery-release-exact-"));
+  const releaseId = "release-exact-operation";
+  const targetScope = {
+    instance_id: "default",
+    team_id: "team-n27wsfa9dg",
+    agent_id: "agt-n27wxqrha6",
+    session_id: "codex-win-usr-n27wha8gra-desktop-r6l22nk",
+  };
+  const requests = [];
+  const serviceIds = [];
+  const server = createServer((request, response) => {
+    const chunks = [];
+    request.on("data", (chunk) => chunks.push(chunk));
+    request.on("end", () => {
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      requests.push(body);
+      serviceIds.push(request.headers["x-tdai-service-id"]);
+      response.setHeader("content-type", "application/json");
+      response.end(JSON.stringify({
+        code: 0,
+        message: "ok",
+        request_id: "request-exact",
+        data: {
+          release_id: body.release_id,
+          released: 1,
+          approved_max_sessions: body.max_sessions,
+          target_scope: body.target_scope,
+        },
+      }));
+    });
+  });
+  const port = await listen(server);
+  try {
+    const first = await run(dir, port, 1, releaseId, { targetScope });
+    assert.equal(first.status, 0, first.stderr);
+    assert.equal(requests.length, 1);
+    assert.deepEqual(requests[0].target_scope, targetScope);
+    assert.deepEqual(serviceIds, ["default"]);
+
+    const firstResult = JSON.parse(first.stdout);
+    assert.deepEqual(firstResult.targetScope, targetScope);
+    const receipt = JSON.parse(readFileSync(firstResult.receiptPath, "utf8"));
+    assert.deepEqual(receipt.target_scope, targetScope);
+
+    const replay = await run(dir, port, 1, releaseId, { targetScope });
+    assert.equal(replay.status, 0, replay.stderr);
+    assert.equal(requests.length, 1);
+    assert.equal(JSON.parse(replay.stdout).receiptReused, true);
+
+    const changed = await run(dir, port, 1, releaseId, {
+      targetScope: { ...targetScope, session_id: "codex-other" },
+    });
+    assert.notEqual(changed.status, 0);
+    assert.match(changed.stderr, /does not match pending operation/);
+    assert.equal(requests.length, 1);
+  } finally {
+    await close(server);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("partial exact-scope arguments fail before creating pending state or sending a request", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "tdai-recovery-release-partial-scope-"));
+  try {
+    const result = await run(dir, 1, 1, "release-partial-scope", {
+      targetScope: { session_id: "session-only" },
+    });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /exact release requires non-empty/);
+    assert.equal(
+      existsSync(join(dir, ".metadata", "pipeline-recovery.release.pending.json")),
+      false,
+    );
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
