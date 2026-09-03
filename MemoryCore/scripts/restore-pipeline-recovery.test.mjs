@@ -140,6 +140,64 @@ test("a fresh manifest cannot duplicate an L1 scope already held or queued", () 
   }
 });
 
+test("restore keeps delimiter-containing tenant scopes distinct", () => {
+  const dir = mkdtempSync(join(tmpdir(), "tdai-recovery-scope-encoding-"));
+  const metadataDir = join(dir, ".metadata");
+  const statePath = join(metadataDir, "pipeline-state.json");
+  mkdirSync(metadataDir, { recursive: true });
+  writeFileSync(join(metadataDir, "pipeline-recovery.pending.json"), JSON.stringify({
+    schemaVersion: 1,
+    createdAt: "2026-09-03T02:00:00.000Z",
+    source: { instanceId: "default" },
+    recoverySelectionPolicy: "all-durable-l0-scopes",
+    sessions: [
+      { sessionId: "d", teamId: "a\0b", agentId: "c", needsRecovery: true },
+      { sessionId: "c\0d", teamId: "a", agentId: "b", needsRecovery: true },
+    ],
+  }), "utf8");
+
+  try {
+    const result = run(dir);
+    assert.equal(result.selectedSessions, 2);
+    assert.equal(result.addedTasks, 2);
+    const state = JSON.parse(readFileSync(statePath, "utf8"));
+    assert.equal(state.heldTasks.length, 2);
+    assert.equal(new Set(state.heldTasks.map((task) => task.id)).size, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("restore preserves whitespace-distinct tenant scope IDs", () => {
+  const dir = mkdtempSync(join(tmpdir(), "tdai-recovery-scope-whitespace-"));
+  const metadataDir = join(dir, ".metadata");
+  const statePath = join(metadataDir, "pipeline-state.json");
+  mkdirSync(metadataDir, { recursive: true });
+  writeFileSync(join(metadataDir, "pipeline-recovery.pending.json"), JSON.stringify({
+    schemaVersion: 1,
+    createdAt: "2026-09-03T02:00:00.000Z",
+    source: { instanceId: "default" },
+    recoverySelectionPolicy: "all-durable-l0-scopes",
+    sessions: [
+      { sessionId: "session", teamId: "team", agentId: "agent", needsRecovery: true },
+      { sessionId: "session ", teamId: "team", agentId: "agent", needsRecovery: true },
+      { sessionId: "session", teamId: " team", agentId: "agent", needsRecovery: true },
+      { sessionId: "session", teamId: "team", agentId: "agent ", needsRecovery: true },
+    ],
+  }), "utf8");
+
+  try {
+    const result = run(dir);
+    assert.equal(result.selectedSessions, 4);
+    assert.equal(result.addedTasks, 4);
+    const state = JSON.parse(readFileSync(statePath, "utf8"));
+    assert.equal(state.heldTasks.length, 4);
+    assert.equal(new Set(state.heldTasks.map((task) => task.id)).size, 4);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("L0 growth after the live snapshot is conservatively recovered", () => {
   const dir = mkdtempSync(join(tmpdir(), "tdai-recovery-freeze-race-"));
   const metadataDir = join(dir, ".metadata");

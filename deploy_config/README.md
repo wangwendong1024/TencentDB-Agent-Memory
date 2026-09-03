@@ -43,7 +43,11 @@ It builds the replacement first, stops Hub/Proxy ingress, waits five seconds
 for tail writes, then samples a fresh content-free manifest every two seconds.
 Only two consecutive matching consistency fingerprints may advance the bridge;
 after 15 changing samples it fails closed, leaves the old Core running, and
-restores ingress. Once stable, it stops the only state writer, dry-runs and
+restores ingress. The consistency fingerprint includes canonical pipeline and
+scope evidence plus complete L0/L1 watermarks, so every ingress path must be
+quiesced, including direct MCP clients and SSH tunnels that bypass Hub/Proxy.
+Persistent writers make the bridge fail closed without stopping Core. Once
+stable, it stops the only state writer, dry-runs and
 applies the restore in a network-isolated one-shot container, and starts the
 replacement paused. Before the state change it runs SQLite `quick_check`, checkpoints WAL,
 and writes a verified full-volume archive under `runtime/recovery-backups/`;

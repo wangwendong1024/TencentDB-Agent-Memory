@@ -56,6 +56,11 @@ test("snapshot records exact queue evidence and selects every durable L0 scope",
           session_id: "same-session",
           team_id: "team-a",
           agent_id: "agent-a",
+        }, {
+          instance_id: "default",
+          session_id: "same-session",
+          team_id: "team-a",
+          agent_id: "agent-a",
         }],
       },
       l2: { queued: 0, running: 0 },
@@ -76,6 +81,7 @@ test("snapshot records exact queue evidence and selects every durable L0 scope",
     assert.match(result.consistencyFingerprint, /^[0-9a-f]{64}$/);
     const manifest = JSON.parse(readFileSync(join(dir, ".metadata", "pipeline-recovery.pending.json"), "utf8"));
     assert.equal(manifest.queueSnapshot.scopePrecision, "exact");
+    assert.equal(manifest.queueSnapshot.queuedScopes.length, 1);
     assert.equal(manifest.recoverySelectionPolicy, "all-durable-l0-scopes");
     assert.deepEqual(
       manifest.sessions.map((entry) => [entry.teamId, entry.wasQueued, entry.needsRecovery]),
@@ -83,6 +89,82 @@ test("snapshot records exact queue evidence and selects every durable L0 scope",
     );
     assert.equal(result.selectedSessionCount, 2);
     assert.equal(JSON.stringify(manifest).includes("message body"), false);
+
+    const growingDb = new DatabaseSync(join(dir, "vectors.db"));
+    growingDb.exec(`
+      INSERT INTO l0_conversations VALUES
+        ('three', 'same-session', 'team-a', 'agent-a', '2026-09-03T00:00:02.000Z');
+    `);
+    growingDb.close();
+    const afterSameScopeGrowth = await runScript(
+      dir,
+      `http://127.0.0.1:${address.port}/v2/pipeline/status`,
+    );
+    assert.notEqual(afterSameScopeGrowth.consistencyFingerprint, result.consistencyFingerprint);
+    assert.equal(afterSameScopeGrowth.l0Total, 3);
+    assert.notEqual(afterSameScopeGrowth.sha256, result.sha256);
+
+    const newScopeDb = new DatabaseSync(join(dir, "vectors.db"));
+    newScopeDb.exec(`
+      INSERT INTO l0_conversations VALUES
+        ('four', 'new-session', 'team-c', 'agent-c', '2026-09-03T00:00:03.000Z');
+    `);
+    newScopeDb.close();
+    const afterNewScope = await runScript(
+      dir,
+      `http://127.0.0.1:${address.port}/v2/pipeline/status`,
+    );
+    assert.notEqual(afterNewScope.consistencyFingerprint, afterSameScopeGrowth.consistencyFingerprint);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("exact scope encoding cannot collapse delimiter-containing tenant IDs", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "tdai-recovery-scope-encoding-"));
+  const db = new DatabaseSync(join(dir, "vectors.db"));
+  db.exec(`
+    CREATE TABLE l0_conversations (
+      record_id TEXT PRIMARY KEY, session_key TEXT, team_id TEXT,
+      agent_id TEXT, recorded_at TEXT
+    );
+    CREATE TABLE l1_records (record_id TEXT PRIMARY KEY, created_time TEXT);
+  `);
+  const insert = db.prepare("INSERT INTO l0_conversations VALUES (?, ?, ?, ?, ?)");
+  insert.run("one", "d", "a\0b", "c", "2026-09-03T00:00:00.000Z");
+  insert.run("two", "c\0d", "a", "b", "2026-09-03T00:00:01.000Z");
+  db.close();
+
+  const status = { data: {
+    l1: {
+      queued: 2,
+      running: 0,
+      queued_sessions: ["d", "c\0d"],
+      queued_scopes: [
+        { instance_id: "default", session_id: "d", team_id: "a\0b", agent_id: "c" },
+        { instance_id: "default", session_id: "c\0d", team_id: "a", agent_id: "b" },
+      ],
+    },
+    l2: { queued: 0, running: 0 },
+    l3: { queued: 0, running: 0 },
+  } };
+  const server = http.createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(status));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+
+  try {
+    assert.ok(address && typeof address === "object");
+    await runScript(dir, `http://127.0.0.1:${address.port}/v2/pipeline/status`);
+    const manifest = JSON.parse(readFileSync(
+      join(dir, ".metadata", "pipeline-recovery.pending.json"),
+      "utf8",
+    ));
+    assert.equal(manifest.queueSnapshot.queuedScopes.length, 2);
+    assert.equal(manifest.sessions.length, 2);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     rmSync(dir, { recursive: true, force: true });

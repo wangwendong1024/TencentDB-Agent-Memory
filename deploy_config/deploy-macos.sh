@@ -420,7 +420,7 @@ if [[ "$restore_pipeline_recovery" == "true" ]]; then
       snapshot_selected_count="$(SNAPSHOT_CURRENT="$snapshot_current" \
         PIPELINE_RECOVERY_MAX_SESSIONS="$PIPELINE_RECOVERY_MAX_SESSIONS" \
         /usr/bin/python3 -c \
-          'import json, os, sys; value=json.loads(os.environ["SNAPSHOT_CURRENT"]); fingerprint=value.get("consistencyFingerprint"); selected=value.get("selectedSessionCount"); limit=int(os.environ["PIPELINE_RECOVERY_MAX_SESSIONS"]); ok=isinstance(fingerprint, str) and bool(fingerprint) and isinstance(selected, int) and not isinstance(selected, bool) and 0 <= selected <= limit; sys.exit(0 if ok else "recovery snapshot is malformed or exceeds the approved session limit"); print(selected)')"
+          'import json, os, sys; value=json.loads(os.environ["SNAPSHOT_CURRENT"]); fingerprint=value.get("consistencyFingerprint"); selected=value.get("selectedSessionCount"); limit=int(os.environ["PIPELINE_RECOVERY_MAX_SESSIONS"]); ok=isinstance(fingerprint, str) and bool(fingerprint) and isinstance(selected, int) and not isinstance(selected, bool) and 0 <= selected <= limit; print(selected) if ok else sys.exit("recovery snapshot is malformed or exceeds the approved session limit")')"
       printf 'Recovery snapshot stabilization attempt %d/%d: captured %s scopes\n' \
         "$snapshot_attempt" "$PIPELINE_RECOVERY_SNAPSHOT_MAX_ATTEMPTS" "$snapshot_selected_count"
       if [[ -n "$snapshot_previous" ]] && \
@@ -439,6 +439,7 @@ if [[ "$restore_pipeline_recovery" == "true" ]]; then
     done
     if [[ "$snapshot_stable" != "true" ]]; then
       echo "Recovery snapshot did not stabilize after ${PIPELINE_RECOVERY_SNAPSHOT_MAX_ATTEMPTS} attempts" >&2
+      echo "Quiesce every direct MCP client and SSH tunnel that bypasses Hub/Proxy before retrying" >&2
       false
     fi
   fi

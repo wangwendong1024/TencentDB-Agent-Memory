@@ -52,6 +52,10 @@ function readJson(filePath) {
   return JSON.parse(readFileSync(filePath, "utf8"));
 }
 
+function encodeScopeKey(...values) {
+  return JSON.stringify(values.map((value) => String(value ?? "")));
+}
+
 if (!existsSync(manifestPath)) {
   throw new Error(`Recovery manifest not found: ${manifestPath}`);
 }
@@ -125,13 +129,13 @@ if (existsSync(vectorsPath)) {
   } finally {
     db.close();
   }
-  const byScope = new Map(recoverySessions.map((session) => [[
+  const byScope = new Map(recoverySessions.map((session) => [encodeScopeKey(
     String(session?.teamId || ""),
     String(session?.agentId || ""),
     String(session?.sessionId || ""),
-  ].join("\0"), session]));
+  ), session]));
   for (const live of liveScopes) {
-    const scopeKey = [String(live.teamId), String(live.agentId), String(live.sessionId)].join("\0");
+    const scopeKey = encodeScopeKey(live.teamId, live.agentId, live.sessionId);
     const snapshotted = byScope.get(scopeKey);
     if (!snapshotted) {
       const addedScope = {
@@ -168,15 +172,15 @@ if (!Number.isSafeInteger(maxSessions) || maxSessions < 1) {
 const selected = [];
 const selectedScopeKeys = new Set();
 for (const session of selectedRaw) {
-  const sessionId = String(session?.sessionId || "").trim();
+  const sessionId = String(session?.sessionId ?? "");
   if (!sessionId) throw new Error("recovery manifest contains an empty sessionId");
   const normalized = {
     ...session,
     sessionId,
-    teamId: String(session?.teamId || "").trim(),
-    agentId: String(session?.agentId || "").trim(),
+    teamId: String(session?.teamId ?? ""),
+    agentId: String(session?.agentId ?? ""),
   };
-  const scopeKey = [instanceId, normalized.teamId, normalized.agentId, sessionId].join("\0");
+  const scopeKey = encodeScopeKey(instanceId, normalized.teamId, normalized.agentId, sessionId);
   if (selectedScopeKeys.has(scopeKey)) continue;
   selectedScopeKeys.add(scopeKey);
   selected.push(normalized);
@@ -201,12 +205,12 @@ const existingIds = new Set(
     .map((task) => task?.id)
     .filter((id) => typeof id === "string"),
 );
-const l1ScopeKey = (value) => [
+const l1ScopeKey = (value) => encodeScopeKey(
   String(value?.instanceId || value?.data?.instanceId || "default"),
   String(value?.teamId || value?.data?.teamId || ""),
   String(value?.agentId || value?.data?.agentId || ""),
   String(value?.sessionId || ""),
-].join("\0");
+);
 const existingL1Scopes = new Set(
   [...state.queuedTasks, ...state.inFlightTasks, ...state.heldTasks]
     .filter((task) => task?.type === "L1")
@@ -215,11 +219,11 @@ const existingL1Scopes = new Set(
 let added = 0;
 for (const session of selected) {
   if (manifestAlreadyApplied) break;
-  const sessionId = String(session?.sessionId || "").trim();
+  const sessionId = String(session?.sessionId ?? "");
   if (!sessionId) continue;
-  const teamId = String(session?.teamId || "").trim();
-  const agentId = String(session?.agentId || "").trim();
-  const scopeKey = [instanceId, teamId, agentId, sessionId].join("\0");
+  const teamId = String(session?.teamId ?? "");
+  const agentId = String(session?.agentId ?? "");
+  const scopeKey = encodeScopeKey(instanceId, teamId, agentId, sessionId);
   if (existingL1Scopes.has(scopeKey)) continue;
   const digest = crypto.createHash("sha256")
     .update(scopeKey)

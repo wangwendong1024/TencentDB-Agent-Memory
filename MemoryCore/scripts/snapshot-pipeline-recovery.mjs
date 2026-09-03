@@ -55,30 +55,54 @@ if (unsupportedPending !== 0) {
 const queuedSessionIds = Array.isArray(status?.l1?.queued_sessions)
   ? [...new Set(status.l1.queued_sessions.map(String))].sort()
   : [];
-const queuedScopes = Array.isArray(status?.l1?.queued_scopes)
-  ? status.l1.queued_scopes.map((scope) => ({
+function normalizeScopes(scopes) {
+  const normalized = new Map();
+  for (const scope of scopes) {
+    const value = {
       instanceId: String(scope?.instance_id || process.env.TDAI_INSTANCE_ID || "default"),
       sessionId: String(scope?.session_id || ""),
       teamId: String(scope?.team_id || ""),
       agentId: String(scope?.agent_id || ""),
-    })).filter((scope) => scope.sessionId)
+    };
+    if (!value.sessionId) continue;
+    normalized.set(
+      encodeScopeKey(value.instanceId, value.teamId, value.agentId, value.sessionId),
+      value,
+    );
+  }
+  return [...normalized.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([, value]) => value);
+}
+
+function encodeScopeKey(...values) {
+  return JSON.stringify(values.map((value) => String(value ?? "")));
+}
+
+const queuedScopes = Array.isArray(status?.l1?.queued_scopes)
+  ? normalizeScopes(status.l1.queued_scopes)
   : [];
 const heldSessionIds = Array.isArray(status?.l1?.held_sessions)
   ? [...new Set(status.l1.held_sessions.map(String))].sort()
   : [];
 const heldScopes = Array.isArray(status?.l1?.held_scopes)
-  ? status.l1.held_scopes.map((scope) => ({
-      instanceId: String(scope?.instance_id || process.env.TDAI_INSTANCE_ID || "default"),
-      sessionId: String(scope?.session_id || ""),
-      teamId: String(scope?.team_id || ""),
-      agentId: String(scope?.agent_id || ""),
-    })).filter((scope) => scope.sessionId)
+  ? normalizeScopes(status.l1.held_scopes)
   : [];
 const exactQueuedScopeKeys = new Set(
-  queuedScopes.map((scope) => [scope.instanceId, scope.teamId, scope.agentId, scope.sessionId].join("\0")),
+  queuedScopes.map((scope) => encodeScopeKey(
+    scope.instanceId,
+    scope.teamId,
+    scope.agentId,
+    scope.sessionId,
+  )),
 );
 const exactHeldScopeKeys = new Set(
-  heldScopes.map((scope) => [scope.instanceId, scope.teamId, scope.agentId, scope.sessionId].join("\0")),
+  heldScopes.map((scope) => encodeScopeKey(
+    scope.instanceId,
+    scope.teamId,
+    scope.agentId,
+    scope.sessionId,
+  )),
 );
 const sourceInstanceId = process.env.TDAI_INSTANCE_ID || "default";
 const approvedMaxSessions = Number(process.env.PIPELINE_RECOVERY_MAX_SESSIONS || "50");
@@ -131,20 +155,20 @@ const sessionSnapshots = sessions.map((row) => ({
   // scopes hidden behind an unexpired timer are no longer stranded.
   needsRecovery: true,
   wasQueued: queuedScopes.length > 0
-    ? exactQueuedScopeKeys.has([
+    ? exactQueuedScopeKeys.has(encodeScopeKey(
         sourceInstanceId,
         String(row.teamId || ""),
         String(row.agentId || ""),
         String(row.sessionKey),
-      ].join("\0"))
+      ))
     : queuedSessionIds.includes(String(row.sessionKey)),
   wasHeld: heldScopes.length > 0
-    ? exactHeldScopeKeys.has([
+    ? exactHeldScopeKeys.has(encodeScopeKey(
         sourceInstanceId,
         String(row.teamId || ""),
         String(row.agentId || ""),
         String(row.sessionKey),
-      ].join("\0"))
+      ))
     : heldSessionIds.includes(String(row.sessionKey)),
 }));
 if (queuedScopes.length === 0) {
@@ -189,6 +213,10 @@ const manifest = {
   },
   sessions: sessionSnapshots,
 };
+// This fingerprint gates stopping the old Core. It intentionally includes the
+// complete durable L0/L1 watermarks as well as the canonical queue and scope
+// evidence. Every ingress path, including a direct MCP SSH tunnel, must be
+// quiesced before two samples can match and the old process may be stopped.
 const consistencyFingerprint = crypto.createHash("sha256").update(JSON.stringify({
   queueSnapshot: manifest.queueSnapshot,
   durableDataSnapshot: manifest.durableDataSnapshot,

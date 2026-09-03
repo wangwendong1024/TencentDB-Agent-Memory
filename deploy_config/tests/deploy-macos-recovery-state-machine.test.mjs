@@ -596,6 +596,7 @@ test("live snapshot stabilization exhaustion restores ingress without stopping C
   }, async (result, lines) => {
     assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`);
     assert.match(result.stderr, /did not stabilize after 15 attempts/);
+    assert.match(result.stderr, /direct MCP client and SSH tunnel/);
     assert.match(result.stderr, /restarting the quiesced ingress/);
     const snapshots = lines.filter((line) => (
       line.includes("exec") && line.includes("snapshot-pipeline-recovery.mjs")
