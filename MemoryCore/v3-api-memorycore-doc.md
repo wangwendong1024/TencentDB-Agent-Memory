@@ -108,14 +108,14 @@ v3 接口按鉴权方式分四层（均需 `Authorization: Bearer <KERNEL_AUTH_T
 
 ### POST /v3/conversation/add
 
-写入 L0 原始对话消息。写成功后异步触发 L1 抽取 pipeline（`notifyPipeline`）。
+写入 L0 原始对话消息。只有真正新增的 `user` 消息会异步触发 L1 抽取 pipeline（`notifyPipeline`）；相同 ID、相同不可变内容与作用域的重试只返回原 ID，不重复落库或触发 pipeline。
 
 **请求体**
 
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | session_id | string | 是 | 业务会话 ID |
-| messages | object[] | 是 | 1–100 条，`{ role: "user"\|"assistant", content: 1–8192 字, timestamp?, recorded_at? }` |
+| messages | object[] | 是 | 1–100 条。~~`{ role: "user"\|"assistant", content, timestamp?, recorded_at? }`~~ 当前支持 `{ id?, role, content, timestamp?, recorded_at? }`；`id` 可由调用方稳定指定，须为 1–128 位字母、数字、`.`、`_` 或 `-` |
 | team_id / agent_id / user_id / task_id | string | 否* | 隔离字段（*v3 强制 team+agent+user，缺省回落 default 桶） |
 
 **响应** `data`
@@ -130,7 +130,7 @@ v3 接口按鉴权方式分四层（均需 `Authorization: Bearer <KERNEL_AUTH_T
 
 ```json
 // 请求
-{ "session_id": "sess_1", "messages": [ { "role": "user", "content": "帮我看看这个 bug" } ] }
+{ "session_id": "sess_1", "messages": [ { "id": "msg-client-0001", "role": "user", "content": "帮我看看这个 bug" } ] }
 
 // 响应
 {
@@ -1051,7 +1051,11 @@ upsert 知识明细（幂等）。
 | v1 旧版 | `POST /recall`、`/capture`、`/search/memories`、`/search/conversations`、`/session/end`、`/seed` | 已被 v3 数据面拆分替代（hermes 迁移文档已列映射） |
 | v2 数据面 | `/v2/conversation·atomic·scenario·core/*`（14 条） | 与 v3 同一 handler 双入口；无 count 接口；isolation 校验较松（team 可选、可走 legacyCompat） |
 | v2 entity | `/v2/team·user·agent·task/*`（16 条） | @deprecated，改用 `/v3/meta/*`，计划删除 |
-| v2 运维 | `/v2/pipeline/status`、`/v2/instance/destroy` | instance/destroy 有 v3 版本；pipeline/status 仅 v2 |
+| v2 运维 | `/v2/pipeline/status`、`/v2/pipeline/recovery/release`、`/v2/instance/destroy` | instance/destroy 有 v3 版本；pipeline/status 与限量恢复 release 仅 v2，分别报告或释放 queued/running/held 精确 isolation scope |
+
+`POST /v2/pipeline/recovery/release` 请求体必须包含稳定且非空的
+`release_id`，并可带 `max_sessions`（1–100，默认 1）。同一 `release_id`
+以相同参数重试时返回首次持久化结果，不会再次放行；改用不同参数返回 `409`。
 
 ### 4.2 错误码汇总
 

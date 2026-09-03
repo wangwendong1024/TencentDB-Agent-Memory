@@ -283,6 +283,9 @@ const CONFIG_FILE = process.env.TDAI_MEMORY_SYNC_CONFIG || path.join(os.homedir(
 const MESSAGE_CONTENT_LIMIT = 8000;
 const MESSAGE_BODY_CHUNK = 7600;
 const MAX_TRANSCRIPT_READ_BYTES = 16 * 1024 * 1024;
+const AGENTMEMORY_TOOL_PREFIX = 'mcp__tencentdb_agent_memory__';
+const AGENTMEMORY_EXEC_WRAPPERS = new Set(['functions.exec', 'functions.exec_command']);
+const MESSAGE_ID_PREFIX = 'codex-hook-';
 
 function boundedNumber(value, fallback, minimum, maximum) {
   const parsed = Number(value);
@@ -358,6 +361,43 @@ function sanitize(value, depth = 0) {
   return value;
 }
 
+function containsAgentMemoryToolMarker(value, depth = 0) {
+  if (depth > 12) return false;
+  if (typeof value === 'string') {
+    return value.toLowerCase().includes(AGENTMEMORY_TOOL_PREFIX);
+  }
+  if (Array.isArray(value)) {
+    return value.some((item) => containsAgentMemoryToolMarker(item, depth + 1));
+  }
+  if (value && typeof value === 'object') {
+    return Object.entries(value).some(([key, item]) => (
+      containsAgentMemoryToolMarker(key, depth + 1)
+      || containsAgentMemoryToolMarker(item, depth + 1)
+    ));
+  }
+  return false;
+}
+
+function isAgentMemorySelfToolEvent(input) {
+  const toolName = firstString(input.tool_name, input.toolName).trim().toLowerCase();
+  if (toolName.startsWith(AGENTMEMORY_TOOL_PREFIX)) return true;
+  if (!AGENTMEMORY_EXEC_WRAPPERS.has(toolName)) return false;
+  return containsAgentMemoryToolMarker(input.tool_input)
+    || containsAgentMemoryToolMarker(input.tool_response);
+}
+
+function stableSerialize(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map((item) => stableSerialize(item)).join(',')}]`;
+  return `{${Object.keys(value).sort().filter((key) => value[key] !== undefined).map((key) => (
+    `${JSON.stringify(key)}:${stableSerialize(value[key])}`
+  )).join(',')}}`;
+}
+
+function sha256(value) {
+  return createHash('sha256').update(String(value)).digest('hex');
+}
+
 function renderValue(value, limit) {
   let rendered = '';
   try {
@@ -373,7 +413,7 @@ function renderValue(value, limit) {
 
 function validTimestamp(value) {
   if (typeof value === 'string' && !Number.isNaN(Date.parse(value))) return new Date(value).toISOString();
-  return new Date().toISOString();
+  return '';
 }
 
 function chunkMessage(role, label, rawText, timestamp, maximumSourceChars) {
@@ -387,8 +427,9 @@ function chunkMessage(role, label, rawText, timestamp, maximumSourceChars) {
   for (let index = 0; index < total; index += 1) {
     const part = bounded.slice(index * MESSAGE_BODY_CHUNK, (index + 1) * MESSAGE_BODY_CHUNK);
     const partLabel = total > 1 ? `${label} (${index + 1}/${total})` : label;
-    const content = `${partLabel}\nevent_time: ${timestamp}\n${part}`.slice(0, MESSAGE_CONTENT_LIMIT);
-    messages.push({ role, content, ts: timestamp });
+    const eventTime = timestamp || 'unavailable';
+    const content = `${partLabel}\nevent_time: ${eventTime}\n${part}`.slice(0, MESSAGE_CONTENT_LIMIT);
+    messages.push({ role, content, ...(timestamp ? { ts: timestamp } : {}) });
   }
   return messages;
 }
@@ -428,6 +469,67 @@ function safeSessionId(value) {
   return `codex:${String(value).replace(/\|/g, '_')}`;
 }
 
+function stableHookEventIdentity(input, event) {
+  const explicitEventId = firstString(input.hook_event_id, input.hookEventId, input.event_id, input.eventId);
+  if (explicitEventId) return `event:${explicitEventId}`;
+
+  const toolUseId = firstString(input.tool_use_id, input.toolUseId);
+  if (event === 'PostToolUse' && toolUseId) return `tool:${toolUseId}`;
+
+  const generationId = firstString(
+    input.generation_id,
+    input.generationId,
+    input.request_id,
+    input.requestId,
+    input.message_id,
+    input.messageId,
+    input.response_id,
+    input.responseId,
+    input.turn_id,
+    input.turnId,
+  );
+  if (generationId) return `generation:${generationId}`;
+
+  const eventTime = firstString(input.event_time, input.eventTime, input.timestamp, input.created_at, input.createdAt);
+  if (!eventTime) {
+    // There is no safe way to distinguish a hook retry from a later legitimate
+    // identical prompt without an event/generation id. Prefer at-least-once
+    // capture over collapsing user data; queued HTTP retries reuse the already
+    // serialized body and therefore retain this id.
+    return `nonce:${randomUUID()}`;
+  }
+  const semanticInput = event === 'PostToolUse'
+    ? {
+        tool_name: firstString(input.tool_name, input.toolName),
+        tool_input: input.tool_input,
+        tool_response: input.tool_response,
+        event_time: eventTime,
+      }
+    : {
+        prompt: firstString(input.prompt, input.user_prompt, input.userPrompt),
+        message: firstString(input.last_assistant_message, input.lastAssistantMessage, input.message),
+        transcript_path: firstString(input.transcript_path, input.transcriptPath),
+        event_time: eventTime,
+      };
+  return `semantic:${sha256(stableSerialize(sanitize(semanticInput)))}`;
+}
+
+function attachStableMessageIds(input, event, sessionId, messages) {
+  const eventIdentity = stableHookEventIdentity(input, event);
+  const stableSessionId = safeSessionId(sessionId);
+  return messages.map((message, index) => ({
+    id: `${MESSAGE_ID_PREFIX}${sha256(stableSerialize({
+      version: 1,
+      session_id: stableSessionId,
+      event,
+      event_identity: eventIdentity,
+      role: message.role,
+      index,
+    })).slice(0, 40)}`,
+    ...message,
+  }));
+}
+
 function payloadsForMessages(sessionId, messages) {
   const payloads = [];
   for (let offset = 0; offset < messages.length; offset += 100) {
@@ -443,11 +545,13 @@ function payloadsForMessages(sessionId, messages) {
 
 function userPromptMessages(input) {
   const content = firstString(input.prompt, input.user_prompt, input.userPrompt, input.message);
-  return chunkMessage('user', '[用户消息]', content, new Date().toISOString(), CONFIG.maxVisibleMessageChars);
+  const timestamp = validTimestamp(firstString(input.event_time, input.eventTime, input.timestamp, input.created_at, input.createdAt));
+  return chunkMessage('user', '[用户消息]', content, timestamp, CONFIG.maxVisibleMessageChars);
 }
 
 function toolProcessMessages(input) {
   if (!CONFIG.captureToolEvents) return [];
+  if (isAgentMemorySelfToolEvent(input)) return [];
   const toolName = firstString(input.tool_name, input.toolName, 'unknown');
   const toolUseId = firstString(input.tool_use_id, input.toolUseId, 'unknown');
   const turnId = firstString(input.turn_id, input.turnId, 'unknown');
@@ -460,7 +564,8 @@ function toolProcessMessages(input) {
     'response:',
     renderValue(input.tool_response, CONFIG.maxToolEventChars),
   ].join('\n');
-  return chunkMessage('assistant', '[Codex 工具过程]', body, new Date().toISOString(), CONFIG.maxToolEventChars * 2);
+  const timestamp = validTimestamp(firstString(input.event_time, input.eventTime, input.timestamp, input.created_at, input.createdAt));
+  return chunkMessage('assistant', '[Codex 工具过程]', body, timestamp, CONFIG.maxToolEventChars * 2);
 }
 
 function transcriptStateFile(sessionId) {
@@ -662,7 +767,7 @@ async function prepareEvent(input) {
           'assistant',
           '[Codex 最终结论]',
           fallback,
-          new Date().toISOString(),
+          validTimestamp(firstString(input.event_time, input.eventTime, input.timestamp, input.created_at, input.createdAt)),
           CONFIG.maxVisibleMessageChars,
         ));
       }
@@ -670,7 +775,8 @@ async function prepareEvent(input) {
     }
   }
 
-  return { payloads: payloadsForMessages(sessionId, messages), commit };
+  const identifiedMessages = attachStableMessageIds(input, event, sessionId, messages);
+  return { payloads: payloadsForMessages(sessionId, identifiedMessages), commit };
 }
 
 function isReady() {
@@ -729,7 +835,7 @@ async function quarantine(claimPath, fileName, reason) {
 }
 
 function isPermanent(error) {
-  return error instanceof HubError && ([400, 413].includes(error.status) || [400, 413].includes(error.code));
+  return error instanceof HubError && ([400, 409, 413].includes(error.status) || [400, 409, 413].includes(error.code));
 }
 
 async function recoverStaleClaims() {
@@ -816,6 +922,7 @@ async function runHook() {
   const input = await parseInput();
   process.stdout.write('{}');
   if (!(await isAllowedWorkspace(getWorkspaceRoot(input))) || !isReady()) return;
+  if (getEventName(input) === 'PostToolUse' && isAgentMemorySelfToolEvent(input)) return;
   try {
     const child = spawn(process.execPath, [CURRENT_FILE, '--worker'], {
       detached: true,
@@ -842,7 +949,7 @@ if (process.argv.includes('--check-path')) {
 } else if (process.argv.includes('--sync-event')) {
   const input = await parseInput();
   const allowed = await isAllowedWorkspace(getWorkspaceRoot(input));
-  const prepared = allowed && isReady() ? await prepareEvent(sanitize(input)) : { payloads: [], commit: null };
+  const prepared = allowed && isReady() ? await prepareEvent(input) : { payloads: [], commit: null };
   if (prepared.payloads.length === 0) {
     process.stdout.write(JSON.stringify({ allowed, ready: isReady(), imported: false }));
   } else {
@@ -857,7 +964,7 @@ if (process.argv.includes('--check-path')) {
 } else if (process.argv.includes('--test-map')) {
   const input = await parseInput();
   const allowed = await isAllowedWorkspace(getWorkspaceRoot(input));
-  const prepared = allowed ? await prepareEvent(sanitize(input)) : { payloads: [], commit: null };
+  const prepared = allowed ? await prepareEvent(input) : { payloads: [], commit: null };
   process.stdout.write(JSON.stringify({ allowed, payloads: sanitize(prepared.payloads) }));
 } else if (process.argv.includes('--flush')) {
   process.stdout.write(JSON.stringify(await flushQueue()));

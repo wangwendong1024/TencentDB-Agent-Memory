@@ -30,6 +30,7 @@ import type { EmbeddingProviderInfo } from "./embedding.js";
 import type {
   IMemoryStore,
   StoreCapabilities,
+  L0InsertResult,
   L0Record,
   L1SearchResult,
   L1FtsResult,
@@ -405,6 +406,7 @@ export class VectorStore implements IMemoryStore {
 
   // Prepared statements — L0 (initialized in init())
   private stmtL0UpsertMeta!: StatementSync;
+  private stmtL0InsertMeta!: StatementSync;
   private stmtL0DeleteVec?: StatementSync;   // optional — only set when vecTablesReady
   private stmtL0InsertVec?: StatementSync;   // optional — only set when vecTablesReady
   private stmtL0DeleteMeta!: StatementSync;
@@ -827,6 +829,13 @@ export class VectorStore implements IMemoryStore {
         user_id=excluded.user_id,
         agent_id=excluded.agent_id
     `);
+    this.stmtL0InsertMeta = this.db.prepare(`
+      INSERT INTO l0_conversations (
+        record_id, session_key, session_id, team_id, task_id, role, message_text, recorded_at, timestamp,
+        user_id, agent_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(record_id) DO NOTHING
+    `);
 
     if (this.dimensions > 0) {
       this.stmtL0DeleteVec = this.db.prepare("DELETE FROM l0_vec WHERE record_id = ?");
@@ -860,19 +869,38 @@ export class VectorStore implements IMemoryStore {
     // Sort/filter by recorded_at (write time) instead of timestamp (conversation
     // time) because L1 cursor uses recorded_at semantics. ISO 8601 string
     // comparison preserves time order.
-    this.stmtL0QueryAll = this.db.prepare(`
+    // Rank across the complete session before applying the cursor. This keeps
+    // only the first durable occurrence of an exact source event, so a retry
+    // that was historically assigned a fresh random record_id is never fed to
+    // L1 again — even when the duplicate was recorded after the current cursor.
+    // Existing L0 rows remain untouched for audit/recovery purposes.
+    const l0DedupRankedCte = `
+      WITH ranked_l0 AS (
+        SELECT
+          record_id, session_key, session_id, team_id, task_id, user_id, agent_id,
+          role, message_text, recorded_at, timestamp,
+          ROW_NUMBER() OVER (
+            PARTITION BY session_key, session_id, team_id, task_id, user_id, agent_id,
+                         role, message_text, timestamp
+            ORDER BY recorded_at ASC, record_id ASC
+          ) AS exact_event_rank
+        FROM l0_conversations
+        WHERE session_key = ?
+      )
+    `;
+    this.stmtL0QueryAll = this.db.prepare(`${l0DedupRankedCte}
       SELECT record_id, session_key, session_id, team_id, task_id, user_id, agent_id, role, message_text, recorded_at, timestamp
-      FROM l0_conversations
-      WHERE session_key = ?
-      ORDER BY recorded_at ASC
+      FROM ranked_l0
+      WHERE exact_event_rank = 1
+      ORDER BY recorded_at ASC, record_id ASC
       LIMIT ?
     `);
 
-    this.stmtL0QueryAfter = this.db.prepare(`
+    this.stmtL0QueryAfter = this.db.prepare(`${l0DedupRankedCte}
       SELECT record_id, session_key, session_id, team_id, task_id, user_id, agent_id, role, message_text, recorded_at, timestamp
-      FROM l0_conversations
-      WHERE session_key = ? AND recorded_at > ?
-      ORDER BY recorded_at ASC
+      FROM ranked_l0
+      WHERE exact_event_rank = 1 AND recorded_at > ?
+      ORDER BY recorded_at ASC, record_id ASC
       LIMIT ?
     `);
 
@@ -1945,6 +1973,109 @@ export class VectorStore implements IMemoryStore {
         `${TAG} [L0-upsert] FAILED (non-fatal) id=${record.id}: ${err instanceof Error ? err.message : String(err)}`,
       );
       return false;
+    }
+  }
+
+  /**
+   * Insert one immutable L0 message without replacing an existing primary key.
+   *
+   * The INSERT ... DO NOTHING decision and metadata/index writes share one
+   * transaction, so concurrent SQLite connections can have only one winner.
+   * A matching existing logical message is an idempotent replay; a different
+   * message reusing the id is reported as a conflict. Server-assigned ingest
+   * timestamps are intentionally excluded from replay comparison because a
+   * retry without explicit timestamps naturally arrives later.
+   */
+  insertL0IfAbsent(record: L0Record, embedding: Float32Array | undefined): L0InsertResult {
+    if (this.degraded) {
+      this.logger?.warn(`${TAG} [L0-insert] SKIPPED (degraded mode) id=${record.id}`);
+      return { status: "failed" };
+    }
+
+    try {
+      const skipVec = !embedding || embedding.every(v => v === 0) || !this.vecTablesReady;
+      this.db.exec("BEGIN");
+      try {
+        const inserted = this.stmtL0InsertMeta.run(
+          record.id,
+          record.sessionKey,
+          record.sessionId || DEFAULT_ISOLATION_ID,
+          record.teamId || DEFAULT_ISOLATION_ID,
+          record.taskId || "",
+          record.role,
+          record.messageText,
+          record.recordedAt,
+          record.timestamp,
+          record.userId || DEFAULT_ISOLATION_ID,
+          record.agentId || DEFAULT_ISOLATION_ID,
+        );
+
+        if (Number(inserted.changes) === 0) {
+          const existing = this.stmtL0GetMeta.get(record.id) as {
+            session_key: string;
+            session_id: string;
+            team_id: string;
+            task_id: string;
+            user_id: string;
+            agent_id: string;
+            role: string;
+            message_text: string;
+          } | undefined;
+          const duplicate = !!existing
+            && existing.session_key === record.sessionKey
+            && existing.session_id === (record.sessionId || DEFAULT_ISOLATION_ID)
+            && existing.team_id === (record.teamId || DEFAULT_ISOLATION_ID)
+            && existing.task_id === (record.taskId || "")
+            && existing.user_id === (record.userId || DEFAULT_ISOLATION_ID)
+            && existing.agent_id === (record.agentId || DEFAULT_ISOLATION_ID)
+            && existing.role === record.role
+            && existing.message_text === record.messageText;
+          this.db.exec("ROLLBACK");
+          this.logger?.debug?.(`${TAG} [L0-insert] ${duplicate ? "DUPLICATE" : "CONFLICT"} id=${record.id}`);
+          return { status: duplicate ? "duplicate" : "conflict" };
+        }
+
+        if (!skipVec) {
+          this.stmtL0DeleteVec!.run(record.id);
+          this.stmtL0InsertVec!.run(record.id, Buffer.from(embedding!.buffer), record.recordedAt);
+        }
+
+        if (this.ftsAvailable) {
+          try {
+            this.stmtL0FtsDelete.run(record.id);
+            this.stmtL0FtsInsert.run(
+              tokenizeForFts(record.messageText),
+              record.messageText,
+              record.id,
+              record.sessionKey,
+              record.sessionId || DEFAULT_ISOLATION_ID,
+              record.teamId || DEFAULT_ISOLATION_ID,
+              record.taskId || "",
+              record.userId || DEFAULT_ISOLATION_ID,
+              record.agentId || DEFAULT_ISOLATION_ID,
+              record.role,
+              record.recordedAt,
+              record.timestamp,
+            );
+          } catch (ftsErr) {
+            this.logger?.warn(
+              `${TAG} [L0-insert] FTS write failed (non-fatal) id=${record.id}: ${ftsErr instanceof Error ? ftsErr.message : String(ftsErr)}`,
+            );
+          }
+        }
+
+        this.db.exec("COMMIT");
+      } catch (err) {
+        try { this.db.exec("ROLLBACK"); } catch { /* ignore rollback errors */ }
+        throw err;
+      }
+      this.logger?.debug?.(`${TAG} [L0-insert] INSERTED id=${record.id}${skipVec ? " (meta-only)" : ""}`);
+      return { status: "inserted" };
+    } catch (err) {
+      this.logger?.warn(
+        `${TAG} [L0-insert] FAILED (non-fatal) id=${record.id}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return { status: "failed" };
     }
   }
 

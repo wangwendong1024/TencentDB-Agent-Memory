@@ -27,6 +27,11 @@ services:
       TDAI_LLM_TIMEOUT_MS: ${MEMORY_LLM_TIMEOUT_MS:-300000}
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-1}
       PIPELINE_WORKER_PAUSED: ${PIPELINE_WORKER_PAUSED:-false}
+      # Ordinary backlog gate. The macOS deployment wrapper pins this true;
+      # recovery tasks carry their own one-batch limit.
+      PIPELINE_L1_AUTO_DRAIN: ${PIPELINE_L1_AUTO_DRAIN:-true}
+      # Held recovery successors need separate, explicit cost approval.
+      PIPELINE_RECOVERY_AUTO_RESUME: ${PIPELINE_RECOVERY_AUTO_RESUME:-false}
       TDAI_CORS_ORIGINS: ${TDAI_CORS_ORIGINS:-}
       TDAI_MCP_ENABLED: ${TDAI_MCP_ENABLED:-false}
       TDAI_MCP_ALLOWED_ORIGINS: ${TDAI_MCP_ALLOWED_ORIGINS:-}

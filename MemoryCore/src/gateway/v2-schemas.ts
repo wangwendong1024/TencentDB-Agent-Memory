@@ -106,10 +106,25 @@ import {
 // Override: conversation add default session
 // ============================
 
+/**
+ * Stable caller-supplied L0 ids must be valid for both SQLite and TCVDB.
+ * TCVDB limits document primary keys to 128 characters; the conservative
+ * character set also keeps ids safe in logs and storage-adapter paths.
+ */
+export const conversationMessageIdSchema = z
+  .string()
+  .min(1)
+  .max(128)
+  .regex(/^[A-Za-z0-9._-]+$/, "message id must contain only letters, digits, dot, underscore, or hyphen");
+
+const conversationAddItemSchema = _conversationItemSchema.and(z.object({
+  id: conversationMessageIdSchema.optional(),
+}));
+
 /** conversationAdd with session_id defaulting to compatibility bucket. */
 export const conversationAddRequestSchema = z.object({
   session_id: z.string().min(1).default(DEFAULT_ISOLATION_ID),
-  messages: z.array(_conversationItemSchema).min(1).max(100),
+  messages: z.array(conversationAddItemSchema).min(1).max(100),
 });
 export type ConversationAddRequest = z.infer<typeof conversationAddRequestSchema>;
 

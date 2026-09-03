@@ -14,7 +14,9 @@
  * - 幂等：VDB upsert by record_id, COS 覆盖写
  */
 
+import { createHash } from "node:crypto";
 import type { IStateBackend, TaskPayload } from "../core/state/types.js";
+import { buildPipelineTimerMember } from "../core/state/timer-member.js";
 import { serializeTraceContext } from "../core/report/trace-propagation.js";
 import { obsLogger } from "../core/report/obs-logger.js";
 
@@ -322,12 +324,19 @@ export class PipelineWorker {
         this.metrics.tasksFailed++;
 
         if (retryCount < this.config.maxRetries) {
-          const delay = this.config.retryBaseDelayMs * Math.pow(3, retryCount);
-          this.logger.warn(`${TAG} Task failed (lock-free, retry ${retryCount + 1}/${this.config.maxRetries}, delay=${delay}ms): ${errMsg}`);
-          const msgId = (task as any)._msgId;
-          if (msgId) { try { await this.backend.ackTask(msgId); } catch { /* best effort */ } }
-          await this.sleep(delay);
-          await this.reEnqueue(task, retryCount + 1);
+          if (this.isRecoveryL1Task(task)) {
+            await this.holdRecoveryRetry(task, errMsg, retryCount + 1);
+          } else {
+            const delay = this.config.retryBaseDelayMs * Math.pow(3, retryCount);
+            this.logger.warn(`${TAG} Task failed (lock-free, retry ${retryCount + 1}/${this.config.maxRetries}, delay=${delay}ms): ${errMsg}`);
+            await this.sleep(delay);
+            await this.reEnqueue(task, retryCount + 1);
+            // Preserve at-least-once delivery: the replacement must be durable
+            // before the leased original is ACKed. If enqueue fails, leaving the
+            // original in-flight lets LocalStateBackend replay it after restart.
+            const msgId = (task as any)._msgId;
+            if (msgId) { try { await this.backend.ackTask(msgId); } catch { /* best effort */ } }
+          }
           this.metrics.tasksRetried++;
         } else {
           await this.moveToDeadLetter(task, errMsg, retryCount);
@@ -395,6 +404,23 @@ export class PipelineWorker {
         // lockRetryCount 防止无限循环：同一任务最多重排 MAX_LOCK_REQUEUE 次。
         const retryCount = Number((task.data as Record<string, unknown> | undefined)?.lockRetryCount ?? 0);
         const msgId = (task as any)._msgId;
+        let requeueFailure: string | undefined;
+
+        if (this.isRecoveryL1Task(task)) {
+          try {
+            await this.holdRecoveryLockConflict(
+              task,
+              `lock conflict after approved recovery attempt ${retryCount + 1}`,
+              retryCount + 1,
+            );
+            this.metrics.tasksRetried++;
+          } finally {
+            // holdTaskAndAck failure intentionally leaves the original lease
+            // in-flight, but must not leak a worker permit.
+            releasePermitOnce();
+          }
+          return;
+        }
 
         if (retryCount < MAX_LOCK_REQUEUE) {
           const requeued: TaskPayload = {
@@ -410,9 +436,10 @@ export class PipelineWorker {
             await this.backend.enqueueTask(requeued);
             enqueued = true;
           } catch (err) {
+            requeueFailure = err instanceof Error ? err.message : String(err);
             this.logger?.warn?.(
               `${TAG} Lock conflict requeue failed [${task.type}] (task=${task.id}): ` +
-              (err instanceof Error ? err.message : String(err)),
+              requeueFailure,
             );
           }
 
@@ -490,7 +517,17 @@ export class PipelineWorker {
 
     // Step 3: 执行任务
     try {
-      await this.executeTask(task, abortController.signal);
+      const downstreamBlocked = await this.prepareDownstreamRecoveryFence(task);
+      if (!downstreamBlocked) {
+        await this.executeTask(task, abortController.signal);
+      }
+
+      // An ordinary L1 may run concurrently with recovery in another session.
+      // Refresh after its body returns so a fence established during execution
+      // still prevents this completion from arming an L2 timer.
+      if ((task.type === "L1" || task.type === "flush") && !this.isRecoveryL1Task(task)) {
+        await this.refreshDownstreamRecoveryFence(task);
+      }
 
       // H-11 Step 1: re-check lockLost after successful executeTask.
       // If the lock was lost mid-execution we must NOT ack and NOT cascade
@@ -533,19 +570,24 @@ export class PipelineWorker {
 
       // 指数退避重试
       if (retryCount < this.config.maxRetries) {
-        const delay = this.config.retryBaseDelayMs * Math.pow(3, retryCount); // 5s, 15s, 45s
-        this.logger.warn(
-          `${TAG} Task failed (retry ${retryCount + 1}/${this.config.maxRetries}, delay=${delay}ms): ${errMsg}`,
-        );
-        // CR-1 fix: ACK the original message before re-enqueue. Otherwise the original
-        // msgId stays in XPENDING and gets re-claimed by stale recovery in parallel
-        // with the retry, causing the same task to run twice.
-        const msgId = (task as any)._msgId;
-        if (msgId) {
-          try { await this.backend.ackTask(msgId); } catch { /* best effort */ }
+        if (this.isRecoveryL1Task(task)) {
+          await this.holdRecoveryRetry(task, errMsg, retryCount + 1);
+        } else {
+          const delay = this.config.retryBaseDelayMs * Math.pow(3, retryCount); // 5s, 15s, 45s
+          this.logger.warn(
+            `${TAG} Task failed (retry ${retryCount + 1}/${this.config.maxRetries}, delay=${delay}ms): ${errMsg}`,
+          );
+          await this.sleep(delay);
+          await this.reEnqueue(task, retryCount + 1);
+          // ACK only after the replacement task is durable. A crash in the tiny
+          // enqueue-before-ACK window can replay both messages, so retry ids are
+          // deterministic and L1 cursors/writes remain idempotent; the inverse
+          // ordering had a deterministic task-loss window on every restart.
+          const msgId = (task as any)._msgId;
+          if (msgId) {
+            try { await this.backend.ackTask(msgId); } catch { /* best effort */ }
+          }
         }
-        await this.sleep(delay);
-        await this.reEnqueue(task, retryCount + 1);
         this.metrics.tasksRetried++;
       } else {
         await this.moveToDeadLetter(task, errMsg, retryCount);
@@ -598,6 +640,20 @@ export class PipelineWorker {
     const aid = task.agentId ?? (task.data as any)?.agentId;
 
     if (task.type === "L1" || task.type === "flush") {
+      if (this.isRecoveryL1Task(task)) {
+        this.logger?.info?.(
+          `${TAG} [${task.instanceId}/${task.sessionId}] Recovery L1 committed; ` +
+          "L2/L3 cascade requires a separate reviewed recovery workflow",
+        );
+        return;
+      }
+      if ((task as TaskPayload & { _l1BacklogRemaining?: boolean })._l1BacklogRemaining) {
+        this.logger?.info?.(
+          `${TAG} [${task.instanceId}/${task.sessionId}] L1 batch committed with backlog remaining; ` +
+          "L2/L3 cascade held until the final L1 batch",
+        );
+        return;
+      }
       // L1 完成 → reset session-level L1 state, then advance agent/profile-level L2 timers.
       await this.backend.updateSessionState(task.instanceId, task.sessionId, {
         conversation_count: 0,
@@ -606,15 +662,24 @@ export class PipelineWorker {
         ? ((task as any)._l2ProfileScopes as string[]).filter(Boolean)
         : [];
       const l2Keys = profileScopes.length > 0 ? profileScopes : [task.sessionId];
-      if (this.config.onL1Complete) {
-        for (const l2Key of l2Keys) {
-          try {
-            await this.backend.updateSessionState(task.instanceId, l2Key, { l2_pending_l1_count: 1 }, tid, aid);
+      const downstreamFenced = (task as TaskPayload & { _downstreamRecoveryFenced?: boolean })
+        ._downstreamRecoveryFenced === true;
+      for (const l2Key of l2Keys) {
+        try {
+          await this.backend.updateSessionState(task.instanceId, l2Key, { l2_pending_l1_count: 1 }, tid, aid);
+          if (!downstreamFenced && this.config.onL1Complete) {
             await this.config.onL1Complete(l2Key, task.instanceId, tid, aid);
-          } catch (err) {
-            this.logger?.warn?.(`${TAG} onL1Complete failed (non-fatal): ${err instanceof Error ? err.message : String(err)}`);
           }
+        } catch (err) {
+          this.logger?.warn?.(`${TAG} L1 completion state/timer update failed (non-fatal): ${err instanceof Error ? err.message : String(err)}`);
         }
+      }
+      if (downstreamFenced) {
+        this.logger?.info?.(
+          `${TAG} [${task.instanceId}/${task.sessionId}] L1 committed under a durable downstream recovery fence; `
+          + "L2/L3 scheduling remains blocked pending a separate reviewed workflow",
+        );
+        return;
       }
       this.logger?.debug?.(`${TAG} [${task.instanceId}/${task.sessionId}] L1 done → L2 timer advanced (${l2Keys.join(",")})`);
     }
@@ -740,24 +805,15 @@ export class PipelineWorker {
     //      sessionId 形如 "profile:team:T|agent:A" 或
     //      "profile:team:T|agent:A|session:S" 时从里面抠出 tid/aid）
     //   4. "_" 占位退化到 instance 级（不推荐，hash 集中）
-    let tid = task.teamId || (task.data as any)?.teamId;
-    let aid = task.agentId || (task.data as any)?.agentId;
-    if (!tid || !aid) {
-      const m = task.sessionId.match(/^profile:team:([^|]+)\|agent:([^|]+)(?:\|session:.+)?$/);
-      if (m) {
-        // profile scope 里的 team 字段实际是 (teamId || userId)，与 buildProfileIsolationScope 一致。
-        // 这里直接当 teamId 用即可，hash 分桶维度对齐就行。
-        // 如果 key 携带 source session，它只作为 L2 输入边界，不进入锁粒度。
-        tid = tid || m[1];
-        aid = aid || m[2];
-      }
-    }
+    let { teamId: tid, agentId: aid } = this.resolveTaskProfileScope(task);
     tid = tid || "_";
     aid = aid || "_";
     const ns = `{${task.instanceId}:${tid}:${aid}}`;
 
-    if (task.type === "L2" || task.type === "L3") {
+    if (task.type === "L2" || task.type === "L3" || this.isRecoveryL1Task(task)) {
       // agent 级锁：同 agent 的 L2/L3 互斥，避免共享目录撞写
+      // Recovery L1 shares this lock so no already-running L2/L3 can cross the
+      // instant when its durable downstream fence is established.
       return `pipeline:${ns}`;
     }
     // L1 + flush 仍是 session 级
@@ -769,6 +825,43 @@ export class PipelineWorker {
   // ============================
 
   private async moveToDeadLetter(task: TaskPayload, error: string, retryCount: number): Promise<void> {
+    const msgId = (task as TaskPayload & { _msgId?: string })._msgId;
+    let recoveryHeld = false;
+    if (this.isRecoveryL1Task(task)) {
+      if (!msgId || !this.backend.holdTaskAndAck) {
+        // Never ACK recovery work into the process-local DLQ. Leaving the
+        // lease unacknowledged is noisy but replayable and therefore safer.
+        throw new Error("cannot durably hold an exhausted recovery task");
+      }
+      const rootTaskId = typeof task.data?.heldRootTaskId === "string"
+        ? task.data.heldRootTaskId
+        : task.id;
+      const failureId = createHash("sha256")
+        .update(`${task.instanceId}\0${task.teamId || ""}\0${task.agentId || ""}\0${task.sessionId}\0${rootTaskId}`)
+        .digest("hex")
+        .slice(0, 24);
+      const rawBatchLimit = Number(task.data?.recoveryBatchLimit ?? 1);
+      const recoveryBatchLimit = Number.isFinite(rawBatchLimit)
+        ? Math.max(0, Math.min(1, Math.trunc(rawBatchLimit)))
+        : 1;
+      await this.backend.holdTaskAndAck({
+        ...task,
+        type: "L1",
+        id: `L1-recovery-failed-${failureId}`,
+        data: {
+          ...task.data,
+          heldRootTaskId: rootTaskId,
+          recovery: true,
+          recoveryAwaitingApproval: true,
+          recoveryBatchLimit,
+          retryExhausted: true,
+          retryCount,
+          lastErrorDigest: createHash("sha256").update(error).digest("hex"),
+        },
+        createdAt: Date.now(),
+      }, msgId);
+      recoveryHeld = true;
+    }
     const entry: DeadLetterEntry = { task, error, retryCount, deadAt: Date.now() };
     this.deadLetterQueue.push(entry);
     this.metrics.tasksDeadLettered++;
@@ -781,18 +874,19 @@ export class PipelineWorker {
     // again. Without this, a dead-lettered task remains in XPENDING and gets re-claimed
     // every pendingRecoveryIntervalMs, causing infinite retry loops that block the
     // worker pool (root-caused from a production incident).
-    const msgId = (task as any)._msgId;
-    if (msgId) {
+    if (!recoveryHeld && msgId) {
       try { await this.backend.ackTask(msgId); } catch { /* best effort */ }
     }
 
     // Clean up timers for this session to prevent ghost triggers
-    try {
-      const tid = task.teamId ?? (task.data as any)?.teamId;
-      const aid = task.agentId ?? (task.data as any)?.agentId;
-      await this.backend.removeTimer(task.instanceId, buildPipelineTimerMember(task.sessionId, "L1_idle", { teamId: tid, agentId: aid }));
-      await this.backend.removeTimer(task.instanceId, buildPipelineTimerMember(task.sessionId, "L2_schedule", { teamId: tid, agentId: aid }));
-    } catch { /* best effort */ }
+    if (!recoveryHeld) {
+      try {
+        const tid = task.teamId ?? (task.data as any)?.teamId;
+        const aid = task.agentId ?? (task.data as any)?.agentId;
+        await this.backend.removeTimer(task.instanceId, buildPipelineTimerMember(task.sessionId, "L1_idle", { teamId: tid, agentId: aid }));
+        await this.backend.removeTimer(task.instanceId, buildPipelineTimerMember(task.sessionId, "L2_schedule", { teamId: tid, agentId: aid }));
+      } catch { /* best effort */ }
+    }
 
     // 关键节点日志：任务进入死信队列
     obsLogger.error("core.task.dead_letter", {
@@ -814,10 +908,158 @@ export class PipelineWorker {
     }
   }
 
-  private async reEnqueue(task: TaskPayload, newRetryCount: number): Promise<void> {
-    await this.backend.enqueueTask({
+  private isRecoveryL1Task(task: TaskPayload): boolean {
+    return (task.type === "L1" || task.type === "flush")
+      && (task.data?.recovery === true || task.data?.recoveryAwaitingApproval === true);
+  }
+
+  private resolveTaskProfileScope(task: TaskPayload): { teamId?: string; agentId?: string } {
+    let teamId = task.teamId || (task.data as any)?.teamId;
+    let agentId = task.agentId || (task.data as any)?.agentId;
+    if (!teamId || !agentId) {
+      const match = task.sessionId.match(/^profile:team:([^|]+)\|agent:([^|]+)(?:\|session:.+)?$/);
+      if (match) {
+        // Profile scope's team component is already the canonical teamId/userId
+        // fallback used by buildProfileIsolationScope.
+        teamId = teamId || match[1];
+        agentId = agentId || match[2];
+      }
+    }
+    return { teamId, agentId };
+  }
+
+  /**
+   * Establish the permanent profile fence before recovery L1 writes begin and
+   * ACK-skip any already queued L2/L3 task behind that fence.
+   */
+  private async prepareDownstreamRecoveryFence(task: TaskPayload): Promise<boolean> {
+    if (task.type !== "L1" && task.type !== "flush" && task.type !== "L2" && task.type !== "L3") {
+      return false;
+    }
+    const { teamId, agentId } = this.resolveTaskProfileScope(task);
+    if (this.isRecoveryL1Task(task)) {
+      if (!this.backend.markDownstreamRecoveryFence) {
+        throw new Error("state backend cannot durably fence recovery L1 from L2/L3");
+      }
+      await this.backend.markDownstreamRecoveryFence(task.instanceId, teamId, agentId);
+      (task as TaskPayload & { _downstreamRecoveryFenced?: boolean })._downstreamRecoveryFenced = true;
+      return false;
+    }
+    return this.refreshDownstreamRecoveryFence(task);
+  }
+
+  private async refreshDownstreamRecoveryFence(task: TaskPayload): Promise<boolean> {
+    if (!this.backend.hasDownstreamRecoveryFence) return false;
+    const { teamId, agentId } = this.resolveTaskProfileScope(task);
+    const fenced = await this.backend.hasDownstreamRecoveryFence(task.instanceId, teamId, agentId);
+    (task as TaskPayload & { _downstreamRecoveryFenced?: boolean })._downstreamRecoveryFenced = fenced;
+    if (!fenced || (task.type !== "L2" && task.type !== "L3")) return false;
+
+    if (task.type === "L2") {
+      (task as TaskPayload & { _l2Skipped?: boolean })._l2Skipped = true;
+    }
+    this.logger?.info?.(
+      `${TAG} [${task.instanceId}/${task.sessionId}] ${task.type} ACK-skipped by durable downstream recovery fence`,
+    );
+    return true;
+  }
+
+  private async holdRecoveryRetry(
+    task: TaskPayload,
+    error: string,
+    newRetryCount: number,
+  ): Promise<void> {
+    const msgId = (task as TaskPayload & { _msgId?: string })._msgId;
+    if (!msgId || !this.backend.holdTaskAndAck) {
+      // Never ACK or enqueue a recovery retry when atomic held replacement is
+      // unavailable. The original lease remains durable for restart recovery.
+      throw new Error("cannot durably hold a recovery retry");
+    }
+    const rootTaskId = typeof task.data?.heldRootTaskId === "string"
+      ? task.data.heldRootTaskId
+      : task.id;
+    const retryId = createHash("sha256")
+      .update(
+        `${task.instanceId}\0${task.teamId || ""}\0${task.agentId || ""}`
+        + `\0${task.sessionId}\0${rootTaskId}\0${newRetryCount}`,
+      )
+      .digest("hex")
+      .slice(0, 24);
+    const rawBatchLimit = Number(task.data?.recoveryBatchLimit ?? 1);
+    const recoveryBatchLimit = Number.isFinite(rawBatchLimit)
+      ? Math.max(0, Math.min(1, Math.trunc(rawBatchLimit)))
+      : 1;
+    await this.backend.holdTaskAndAck({
       ...task,
-      id: `${task.type}-${task.sessionId}-retry${newRetryCount}-${Date.now()}`,
+      type: "L1",
+      id: `L1-recovery-retry-${retryId}-${newRetryCount}`,
+      data: {
+        ...(task.data ?? {}),
+        heldRootTaskId: rootTaskId,
+        recovery: true,
+        recoveryAwaitingApproval: true,
+        recoveryBatchLimit,
+        retryCount: newRetryCount,
+        lastErrorDigest: createHash("sha256").update(error).digest("hex"),
+      },
+      createdAt: Date.now(),
+    }, msgId);
+    this.logger.warn(
+      `${TAG} Recovery L1 failed and was returned to held `
+      + `(retry ${newRetryCount}/${this.config.maxRetries}); a new release approval is required`,
+    );
+  }
+
+  private async holdRecoveryLockConflict(
+    task: TaskPayload,
+    error: string,
+    lockRetryCount: number,
+  ): Promise<void> {
+    const msgId = (task as TaskPayload & { _msgId?: string })._msgId;
+    if (!msgId || !this.backend.holdTaskAndAck) {
+      throw new Error("cannot durably hold a recovery lock-conflict task");
+    }
+    const rootTaskId = typeof task.data?.heldRootTaskId === "string"
+      ? task.data.heldRootTaskId
+      : task.id;
+    const conflictId = createHash("sha256")
+      .update(
+        `${task.instanceId}\0${task.teamId || ""}\0${task.agentId || ""}`
+        + `\0${task.sessionId}\0${rootTaskId}\0lock-conflict\0${lockRetryCount}`,
+      )
+      .digest("hex")
+      .slice(0, 24);
+    const rawBatchLimit = Number(task.data?.recoveryBatchLimit ?? 1);
+    const recoveryBatchLimit = Number.isFinite(rawBatchLimit)
+      ? Math.max(0, Math.min(1, Math.trunc(rawBatchLimit)))
+      : 1;
+    await this.backend.holdTaskAndAck({
+      ...task,
+      type: "L1",
+      id: `L1-recovery-lock-${conflictId}-${lockRetryCount}`,
+      data: {
+        ...(task.data ?? {}),
+        heldRootTaskId: rootTaskId,
+        recovery: true,
+        recoveryAwaitingApproval: true,
+        recoveryBatchLimit,
+        lockRetryCount,
+        lastErrorDigest: createHash("sha256").update(error).digest("hex"),
+      },
+      createdAt: Date.now(),
+    }, msgId);
+    this.logger.warn(
+      `${TAG} Recovery L1 lock conflict returned to held after ${lockRetryCount} requeues; `
+      + "a new release approval is required",
+    );
+  }
+
+  private async reEnqueue(task: TaskPayload, newRetryCount: number): Promise<void> {
+    const retryTask = { ...task } as TaskPayload & { _msgId?: string };
+    delete retryTask._msgId;
+    await this.backend.enqueueTask({
+      ...retryTask,
+      id: `${task.id}-retry${newRetryCount}`,
       data: { ...task.data, retryCount: newRetryCount },
       createdAt: Date.now(),
     });

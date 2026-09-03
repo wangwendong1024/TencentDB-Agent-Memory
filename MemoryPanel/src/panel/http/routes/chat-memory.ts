@@ -483,7 +483,7 @@ export function registerChatMemoryRoutes(api: Hono, deps: PanelDeps): void {
 
   // ── 4.10 导入历史对话到 agent 记忆池 ──────────────────────
   //
-  // POST /chat-memory/import  body: { team_id, agent_id, session_id?, messages: [{role, content, ts?}] }
+  // POST /chat-memory/import  body: { team_id, agent_id, session_id?, messages: [{id?, role, content, ts?}] }
   //
   // 语义："把这段历史对话作为 L0 塞进选定 agent 的记忆池"，让 tdai pipeline 后续
   // 自动蒸馏出 L1/L2/L3。**不建新 asset** —— 该 agent 的 chat_memory asset 已由
@@ -511,9 +511,10 @@ export function registerChatMemoryRoutes(api: Hono, deps: PanelDeps): void {
 
     // 规范化 messages
     interface Msg {
+      id?: string;
       role: string;
       content: string;
-      ts?: string;
+      timestamp?: string;
     }
     const messages: Msg[] = [];
     for (const raw of rawMessages) {
@@ -523,9 +524,10 @@ export function registerChatMemoryRoutes(api: Hono, deps: PanelDeps): void {
       const content = typeof m.content === "string" ? m.content : "";
       if (!role || !content) continue;
       messages.push({
+        ...(typeof m.id === "string" ? { id: m.id } : {}),
         role,
         content,
-        ts: typeof m.ts === "string" ? m.ts : undefined,
+        timestamp: typeof m.ts === "string" ? m.ts : undefined,
       });
     }
     if (messages.length === 0) {

@@ -161,6 +161,17 @@ export interface L0Record {
   timestamp: number;
 }
 
+/**
+ * Result of the immutable L0 ingest path.
+ *
+ * `duplicate` is a successful idempotent replay of the same logical message.
+ * `conflict` means the primary id already belongs to different immutable
+ * message content or isolation dimensions and must never be overwritten.
+ */
+export interface L0InsertResult {
+  status: "inserted" | "duplicate" | "conflict" | "failed";
+}
+
 /** Result from an L0 vector similarity search. */
 export interface L0SearchResult {
   record_id: string;
@@ -595,6 +606,8 @@ export interface IMemoryStore extends MemoryPromptStore, MemoryGenerationRefStor
   // ── L0 Write ─────────────────────────────────────────────
 
   upsertL0(record: L0Record, embedding?: Float32Array): MaybePromise<boolean>;
+  /** Insert an immutable L0 message, classifying safe replay vs id collision. */
+  insertL0IfAbsent(record: L0Record, embedding?: Float32Array): MaybePromise<L0InsertResult>;
   /** Update only the vector embedding for an existing L0 record (sqlite background path). */
   updateL0Embedding?(recordId: string, embedding: Float32Array): MaybePromise<boolean>;
   deleteL0(recordId: string, filter?: IsolationFilter): MaybePromise<boolean>;

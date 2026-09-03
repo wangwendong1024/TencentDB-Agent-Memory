@@ -17,6 +17,7 @@
  * - flushSession → enqueueTask(flush) 入队而非进程内直接执行
  */
 
+import { createHash } from "node:crypto";
 import type { IStateBackend, TaskPayload } from "../core/state/types.js";
 import type { PipelineSessionState as StatePipelineSessionState } from "../core/state/types.js";
 import { buildPipelineTimerMember } from "../core/state/timer-member.js";
@@ -179,6 +180,7 @@ export class StatefulPipelineManager {
     rounds?: number,
     teamId?: string,
     agentId?: string,
+    notificationIds?: string[],
   ): Promise<void> {
     if (this.destroyed) return;
     if (this.sessionFilter.shouldSkip(sessionKey)) return;
@@ -217,6 +219,7 @@ export class StatefulPipelineManager {
       taskPayload,
       nowMs: now,
       rounds: effectiveRounds,
+      notificationIds,
     });
 
     if (result.triggered) {
@@ -360,7 +363,13 @@ export class StatefulPipelineManager {
    * task with `triggeredBy: "drain"` — drain enqueues should pass the same
    * dedup checks as threshold-triggered tasks.
    */
-  async enqueueL1Drain(sessionKey: string, instanceId?: string, teamId?: string, agentId?: string): Promise<void> {
+  async enqueueL1Drain(
+    sessionKey: string,
+    instanceId?: string,
+    teamId?: string,
+    agentId?: string,
+    inheritedData?: Record<string, unknown>,
+  ): Promise<void> {
     if (this.destroyed) return;
     const effectiveId = instanceId ?? this.defaultInstanceId;
     if (effectiveId === "__unset__") {
@@ -376,11 +385,85 @@ export class StatefulPipelineManager {
       teamId,
       agentId,
       priority: 0,
-      data: { instanceId: effectiveId, teamId, agentId, ...serializeTraceContext() },
+      data: {
+        ...(inheritedData ?? {}),
+        instanceId: effectiveId,
+        teamId,
+        agentId,
+        backlogDrain: true,
+        retryCount: 0,
+        ...serializeTraceContext(),
+      },
       createdAt: now,
     });
     this.logger?.debug?.(
       `${TAG} [${effectiveId}/${sessionKey}] L1 drain task enqueued (full backlog)`,
+    );
+  }
+
+  /**
+   * Persist a known L1 successor without making it runnable. This retains a
+   * durable resume token while an operator-controlled backlog gate is closed.
+   */
+  async holdL1Drain(
+    sessionKey: string,
+    instanceId?: string,
+    teamId?: string,
+    agentId?: string,
+    inheritedData?: Record<string, unknown>,
+    ackTaskId?: string,
+  ): Promise<void> {
+    if (this.destroyed) return;
+    const effectiveId = instanceId ?? this.defaultInstanceId;
+    if (effectiveId === "__unset__") {
+      throw new Error(`${TAG} holdL1Drain called without explicit instanceId (session=${sessionKey})`);
+    }
+    if (!this.stateBackend.holdTask) {
+      throw new Error(`${TAG} state backend does not support durable held tasks`);
+    }
+    const now = Date.now();
+    const sourceTaskId = typeof inheritedData?.heldRootTaskId === "string"
+      ? inheritedData.heldRootTaskId
+      : typeof inheritedData?.heldFromTaskId === "string"
+      ? inheritedData.heldFromTaskId
+      : `${sessionKey}-${now}`;
+    const previousGeneration = Number(inheritedData?.heldGeneration ?? 0);
+    const heldGeneration = Number.isSafeInteger(previousGeneration) && previousGeneration >= 0
+      ? previousGeneration + 1
+      : 1;
+    const heldId = createHash("sha256")
+      .update(`${effectiveId}\0${teamId || ""}\0${agentId || ""}\0${sessionKey}\0${sourceTaskId}`)
+      .digest("hex")
+      .slice(0, 24);
+    const heldTask: TaskPayload = {
+      id: `L1-held-${heldId}-${heldGeneration}`,
+      type: "L1",
+      instanceId: effectiveId,
+      sessionId: sessionKey,
+      teamId,
+      agentId,
+      priority: 0,
+      data: {
+        ...(inheritedData ?? {}),
+        instanceId: effectiveId,
+        teamId,
+        agentId,
+        backlogDrain: true,
+        heldBacklog: true,
+        heldRootTaskId: sourceTaskId,
+        heldGeneration,
+        retryCount: 0,
+        ...serializeTraceContext(),
+      },
+      createdAt: now,
+    };
+    if (ackTaskId && this.stateBackend.holdTaskAndAck) {
+      await this.stateBackend.holdTaskAndAck(heldTask, ackTaskId);
+    } else {
+      await this.stateBackend.holdTask(heldTask);
+    }
+    this.logger?.info?.(
+      `${TAG} [${effectiveId}/${sessionKey}] L1 backlog successor held durably`,
     );
   }
 

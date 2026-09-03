@@ -17,7 +17,7 @@
 import http from "node:http";
 import { join } from "node:path";
 import { URL } from "node:url";
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import zlib from "node:zlib";
 import dayjs from "dayjs";
 import { TdaiCore } from "../core/tdai-core.js";
@@ -1001,8 +1001,17 @@ export class TdaiGateway {
             rounds: number,
             teamId?: string,
             agentId?: string,
+            notificationIds?: string[],
           ) => {
-            await pipelineManager.notifyConversation(sessionId, [], instanceId, rounds, teamId, agentId);
+            await pipelineManager.notifyConversation(
+              sessionId,
+              [],
+              instanceId,
+              rounds,
+              teamId,
+              agentId,
+              notificationIds,
+            );
           };
         }
 
@@ -1680,6 +1689,7 @@ export class TdaiGateway {
     this.stateBackend = await createStateBackend({
       type: backendType,
       local: backendType === "local" ? {
+        persistencePath: join(this.config.data.baseDir, ".metadata", "pipeline-state.json"),
         onTimerExpired: (entry) => {
           // Parse timer member by prefix: "offload-{type}:{instanceId}:{sessionId}[:{extra}]"
           // or legacy "session:L2_schedule"
@@ -1732,9 +1742,12 @@ export class TdaiGateway {
             const mmdMatch = member.match(/(\d+-[^:]+\.mmd)$/);
             if (mmdMatch) targetMmdFile = mmdMatch[1];
           }
-          const task = {
-            id: `${taskType}-${sessionId}-${now}`,
-            type: taskType as any,
+          const task: TaskPayload = {
+            id: `${taskType}-timer-${createHash("sha256")
+              .update(`${instanceId}\0${member}\0${entry.fireAtMs}`)
+              .digest("hex")
+              .slice(0, 24)}`,
+            type: taskType as TaskPayload["type"],
             instanceId,
             sessionId,
             teamId,
@@ -1743,11 +1756,8 @@ export class TdaiGateway {
             createdAt: now,
             data: { triggeredBy: "timer_scanner", timerMember: member, instanceId, targetMmdFile, teamId, agentId },
           };
-          this.stateBackend!.enqueueTask(task).then(() => {
-            this.logger.info(`[local-timer] Timer fired: ${member} → enqueued ${taskType} task`);
-          }).catch((err) => {
-            this.logger.error(`[local-timer] Failed to enqueue task for ${member}: ${err instanceof Error ? err.message : String(err)}`);
-          });
+          this.logger.info(`[local-timer] Timer fired: ${member} → promoting ${taskType} task atomically`);
+          return task;
         },
       } : undefined,
       redis: backendType === "redis" ? Object.fromEntries([
@@ -1759,6 +1769,14 @@ export class TdaiGateway {
       ]) : undefined,
     });
     this.logger.info(`State Backend created (${backendType})`);
+
+    const autoDrainRaw = (process.env.PIPELINE_L1_AUTO_DRAIN ?? "true").trim().toLowerCase();
+    const autoDrainEnabled = !["0", "false", "no", "off"].includes(autoDrainRaw);
+    if (!autoDrainEnabled && !this.stateBackend.holdTask) {
+      throw new Error(
+        "PIPELINE_L1_AUTO_DRAIN=false requires a state backend with durable held-task support",
+      );
+    }
 
     // Skill V2 queue opens its own ioredis connection from the
     // `skillRedisUrl` we passed into TdaiCore at construction time — see the
@@ -1861,6 +1879,22 @@ export class TdaiGateway {
     if (typeof (this.core as any).setStatefulPipelineManager === "function") {
       (this.core as any).setStatefulPipelineManager(statefulManager);
       this.logger.info(`Core switched to StatefulPipelineManager (instance=${instanceId})`);
+    }
+
+    // A closed drain gate keeps successor tasks in the durable held set. A
+    // later normal restart releases ordinary backlog automatically; recovery
+    // tasks require an additional explicit approval flag so a deployment can
+    // never unleash historical LLM work by accident.
+    if (autoDrainEnabled && this.stateBackend.releaseHeldTasks) {
+      const recoveryResumeRaw = (process.env.PIPELINE_RECOVERY_AUTO_RESUME ?? "false").trim().toLowerCase();
+      const includeRecovery = ["1", "true", "yes", "on"].includes(recoveryResumeRaw);
+      const released = await this.stateBackend.releaseHeldTasks({ includeRecovery });
+      if (released > 0) {
+        this.logger.info(
+          `Released ${released} durable held pipeline task(s) at startup` +
+          (includeRecovery ? " (including reviewed recovery work)" : ""),
+        );
+      }
     }
 
     // 2. Start Timer Scanner (Scheme D: leaderless, scans sharded global ZSETs)
@@ -2763,6 +2797,8 @@ export class TdaiGateway {
         );
 
         (task as any)._l2ProfileScopes = result.profileScopes;
+        const hasL1Backlog = result.hasFullBacklog || result.hasMore;
+        (task as any)._l1BacklogRemaining = hasL1Backlog;
 
         // Report usage after L1: memory added + credit consumed
         // provider=proxy 模式下 credit 由 context_proxy 上报，此处仅报 memory delta。
@@ -2781,15 +2817,73 @@ export class TdaiGateway {
         // L1 task right away. If only `hasMore`, defer to the standard
         // L1_idle timer so a later notifyConversation can co-trigger.
         // See pipeline-factory.ts createL1Runner for the full state machine.
-        if (gateway.statefulPipelineManager) {
-          if (result.hasFullBacklog) {
-            gateway.statefulPipelineManager.enqueueL1Drain(task.sessionId, instanceId, teamId, agentId).catch((err) => {
+        if (gateway.statefulPipelineManager && hasL1Backlog) {
+          const autoDrainRaw = (process.env.PIPELINE_L1_AUTO_DRAIN ?? "true").trim().toLowerCase();
+          const autoDrainEnabled = !["0", "false", "no", "off"].includes(autoDrainRaw);
+          const recoveryBatchLimit = Number(task.data?.recoveryBatchLimit);
+          const recoveryLimitReached = task.data?.recovery === true
+            && Number.isFinite(recoveryBatchLimit)
+            && recoveryBatchLimit <= 1;
+
+          if (!autoDrainEnabled || recoveryLimitReached) {
+            const reason = recoveryLimitReached
+              ? "recovery batch limit reached"
+              : "PIPELINE_L1_AUTO_DRAIN disabled";
+            const heldData = {
+              ...(task.data ?? {}),
+              heldFromTaskId: task.id,
+              ...(task.data?.recovery === true
+                ? {
+                    recoveryBatchLimit: Number.isFinite(recoveryBatchLimit)
+                      ? Math.max(0, recoveryBatchLimit - 1)
+                      : 0,
+                    recoveryAwaitingApproval: true,
+                  }
+                : {}),
+            };
+            await gateway.statefulPipelineManager.holdL1Drain(
+              task.sessionId,
+              instanceId,
+              teamId,
+              agentId,
+              heldData,
+              typeof (task as TaskPayload & { _msgId?: string })._msgId === "string"
+                ? (task as TaskPayload & { _msgId: string })._msgId
+                : task.id,
+            );
+            gateway.logger.warn(
+              `[executor] L1 backlog held for ${task.sessionId}: ${reason}; ` +
+              "cursor and successor task are durable",
+            );
+          } else if (result.hasFullBacklog) {
+            const inheritedData = task.data?.recovery === true
+              ? { ...task.data, recoveryBatchLimit: recoveryBatchLimit - 1 }
+              : undefined;
+            try {
+              await gateway.statefulPipelineManager.enqueueL1Drain(
+                task.sessionId,
+                instanceId,
+                teamId,
+                agentId,
+                inheritedData,
+              );
+            } catch (err) {
               gateway.logger.warn(`[executor] L1 drain enqueue failed: ${err instanceof Error ? err.message : String(err)}`);
-            });
-          } else if (result.hasMore) {
-            gateway.statefulPipelineManager.armL1IdleAfterDrain(task.sessionId, instanceId, teamId, agentId).catch((err) => {
-              gateway.logger.warn(`[executor] L1 idle arm failed: ${err instanceof Error ? err.message : String(err)}`);
-            });
+              // The worker must not ACK the current durable task until the next
+              // backlog task is safely queued. Replaying the current task is
+              // harmless because the committed L1 cursor is authoritative.
+              throw err;
+            }
+          } else {
+            // A partial over-fetch is a small tail, not proof of a large
+            // backlog. Preserve the established state machine by deferring it
+            // to L1_idle instead of spending another LLM call immediately.
+            await gateway.statefulPipelineManager.armL1IdleAfterDrain(
+              task.sessionId,
+              instanceId,
+              teamId,
+              agentId,
+            );
           }
         }
       },

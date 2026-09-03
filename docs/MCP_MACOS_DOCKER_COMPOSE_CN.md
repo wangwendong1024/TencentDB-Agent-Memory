@@ -44,10 +44,72 @@ DOCKER_BIN=/usr/local/bin/docker ./deploy_config/deploy-macos.sh
 
 脚本依次完成 MemoryCore MCP 镜像构建、~~Hub/Proxy 拉取~~按需 Hub/Proxy 拉取（仅 `PULL_SHARED_IMAGES=1` 时）、Compose 启动、两个常驻 Proxy 配置守护器检查、LLM Proxy 健康检查、管理员初始化、Team/Agent/Task 创建、四个公开端点健康检查和 12 个 MCP Tool 的协议 smoke test。
 
-脚本默认叠加 `docker-compose.pipeline-paused.yml`，强制
-`PIPELINE_WORKER_PAUSED=true` 和单并发。默认复用已安装的 Hub/Proxy
-镜像，避免普通重启意外漂移；只有显式设置 `PULL_SHARED_IMAGES=1` 才会
-刷新这两个共享镜像。
+~~脚本默认叠加 `docker-compose.pipeline-paused.yml`，强制
+`PIPELINE_WORKER_PAUSED=true` 和单并发。~~
+脚本现在默认以 running 模式启动 L1/L2/L3 Worker，并在读取 `.env` 后
+显式设置 `PIPELINE_WORKER_PAUSED=false`、`PIPELINE_L1_AUTO_DRAIN=true` 和
+`PIPELINE_RECOVERY_AUTO_RESUME=false`，因此历史 `.env` 中遗留的暂停或放量值
+不会让普通部署再次静默停摆。只有显式传入 `--pipeline-paused` 才会叠加
+`docker-compose.pipeline-paused.yml`，以单并发保留紧急暂停能力；下一次不带
+该参数的普通部署会恢复 running 模式。默认复用已安装的 Hub/Proxy 镜像，
+避免普通重启意外漂移；只有显式设置 `PULL_SHARED_IMAGES=1` 才会刷新这两个
+共享镜像。
+
+Core 的 standalone 流水线队列、会话计数和定时器会同步保存到命名卷内的
+`.metadata/pipeline-state.json`。Compose 重建后会自动加载，重建时尚未 ACK 的
+任务会按原任务 ID 回到队列。把旧的内存队列 Core 升级为该版本时，使用受保护
+的一次性重建命令：
+
+```bash
+cd /Users/hackintosh/Documents/TencentDBAgentMemory
+DOCKER_BIN=/usr/local/bin/docker ./deploy_config/deploy-macos.sh \
+  --pipeline-paused --restore-pipeline-recovery
+```
+
+脚本先构建新镜像，再从仍在运行的旧 Core 生成不含消息正文和凭据的新快照；随后
+停止唯一状态写入者，在断网的一次性容器中 dry-run 并原子恢复，最后以 paused
+模式重建 Core。写入前会对全部 SQLite 执行 `quick_check`、收敛 WAL，并在
+`runtime/recovery-backups/` 生成带 SHA256 的全卷压缩备份；恢复 receipt 记录新旧
+镜像 ID、manifest/state 哈希、数量及备份路径。恢复脚本禁止在 live Core 内改写
+状态。旧 Local backend 无法可靠导出进程内尚未到期的 timer 和 buffer，因此桥接
+会保守登记所有存在持久 L0 的租户会话范围（默认最多 50 个），不会只依赖快照时
+已经排队的范围，也不会删除或重写任何 L0/L1。所有历史恢复任务先进入具名卷内的
+durable held 集合；重建和解除 Worker 暂停都不会自动产生 LLM 调用。普通 L1 小尾巴
+仍由 idle timer 消化，大积压仍按既有策略推进；显式释放的历史任务最多运行一个
+L1 批次，若仍有积压就再次 held，等待下一次审批。
+恢复 L1 不会自动级联历史 L2/L3；下游历史重建必须走另一套独立成本审批。
+首个 durable recovery 任务还会在执行 L1 body 前，为对应 agent/profile 建立持久
+下游 fence。fence 存在期间，后续普通 L1 只记录待处理 L2，不会启动 L2 timer；已排队
+的 L2/L3 会直接 ACK-skip，不执行 LLM，也不继续级联。该 fence 不随任务 ACK、release
+重试或容器重启清除；本版本不提供解除接口，未来必须由独立的下游恢复审批流实现幂等
+的 clear-and-enqueue 事务。可通过
+`/v2/pipeline/status.data.downstream_recovery_fences` 查看数量及精确 profile scope。
+后续每次只审批一个会话再跑一个 L1 批次：
+
+```bash
+/usr/local/bin/docker exec tdai-memory-core \
+  node /app/scripts/release-pipeline-recovery.mjs \
+    --release-id recovery-20260903-batch-001 --max-sessions 1
+```
+
+每个新审批批次必须由操作员指定一个新的 `--release-id`；重试必须复用完全相同的 ID
+和上限。helper 会先以 `0600` 权限持久化 pending 操作；Core 对同 ID、同参数返回已记录
+结果，同 ID 改变放行上限则返回
+`409`。成功后先写不可变 receipt，再移除 pending，避免响应不确定时重复放量。
+若 Core 停止时某个已审批 recovery L1 仍在 in-flight，重启会把该精确 scope（连同可能
+存在的 queued retry）合并回 held；再次执行必须使用一个新审批的 release ID。
+
+该命令走 Core 本机鉴权接口，不修改 `.env`，也不会让重启自动放量。每次执行前后用
+`/v2/pipeline/status` 核对 `held`、`queued` 及精确 scope。若部署在停止 Core、应用
+receipt 或替换容器后中断，原命令会按卷内 manifest/ledger/receipt 幂等续跑；镜像
+摘要漂移会在写入前被拒绝，完整验收后会写完成标记并拒绝第二次桥接。
+
+紧急暂停命令：
+
+```bash
+cd /Users/hackintosh/Documents/TencentDBAgentMemory
+DOCKER_BIN=/usr/local/bin/docker ./deploy_config/deploy-macos.sh --pipeline-paused
+```
 
 Core 构建默认通过 `DOCKER_BUILD_HTTP_PROXY=http://host.docker.internal:17899`
 访问 `NPM_REGISTRY=https://registry.npmmirror.com`；两项均可在 `.env` 覆盖。
@@ -82,14 +144,18 @@ done
 
 预期：三个容器均为 `status=running health=healthy restart=unless-stopped`。
 
-查看状态：
+查看正常运行模式的状态：
+
+~~旧状态命令默认叠加 `docker-compose.pipeline-paused.yml`。~~
 
 ```bash
 cd /Users/hackintosh/Documents/TencentDBAgentMemory/deploy_config
 /usr/local/bin/docker compose --env-file .env \
-  -f docker-compose.yml -f docker-compose.macos.yml \
-  -f docker-compose.pipeline-paused.yml ps
+  -f docker-compose.yml -f docker-compose.macos.yml ps
 ```
+
+只有以 `--pipeline-paused` 部署后，查看紧急暂停模式才追加
+`-f docker-compose.pipeline-paused.yml`。
 
 访问地址：
 

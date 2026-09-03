@@ -13,19 +13,19 @@ export type {
   TaskPayload,
   CaptureAtomicParams,
   CaptureAtomicResult,
+  ReleaseHeldTasksOptions,
+  DownstreamRecoveryFenceScope,
 } from "./types.js";
-export { DEFAULT_PIPELINE_STATE } from "./types.js";
+export { DEFAULT_PIPELINE_STATE, ReleaseOperationConflictError } from "./types.js";
 
 export { LocalStateBackend } from "./local-backend.js";
 
-import type { IStateBackend, TimerEntry } from "./types.js";
-import { LocalStateBackend } from "./local-backend.js";
+import type { IStateBackend } from "./types.js";
+import { LocalStateBackend, type LocalStateBackendOptions } from "./local-backend.js";
 
 export interface StateBackendConfig {
   type: "local" | "redis";
-  local?: {
-    onTimerExpired?: (entry: TimerEntry) => void;
-  };
+  local?: LocalStateBackendOptions;
   redis?: {
     /** backend connection URL */
     url?: string;

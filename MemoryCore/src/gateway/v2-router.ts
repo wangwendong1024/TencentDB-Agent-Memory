@@ -17,12 +17,13 @@
 import { createHash, randomUUID } from "node:crypto";
 import type http from "node:http";
 import { classifyError } from "./error-handler.js";
-import type { IMemoryStore, L0Record, ProfileSyncRecord } from "../core/store/types.js";
+import type { IMemoryStore, L0InsertResult, L0Record, ProfileSyncRecord } from "../core/store/types.js";
 import type { EmbeddingService } from "../core/store/embedding.js";
 import { createScopedStorageAdapter, type StorageAdapter } from "../core/storage/adapter.js";
 import { StoragePaths } from "../core/storage/types.js";
 import type { Logger } from "../core/types.js";
-import type { IStateBackend } from "../core/state/types.js";
+import type { IStateBackend, TaskPayload } from "../core/state/types.js";
+import { ReleaseOperationConflictError } from "../core/state/types.js";
 import type { PipelineWorker } from "../services/pipeline-worker.js";
 import { executeMemorySearch } from "../core/tools/memory-search.js";
 import { executeConversationSearch } from "../core/tools/conversation-search.js";
@@ -257,7 +258,14 @@ export interface V2RouterDeps {
    *   - standalone: LocalStateBackend (single-process, default)
    * When absent (misconfiguration), v2 add writes L0 only — pipeline is not triggered.
    */
-  notifyPipeline?: (instanceId: string, sessionId: string, messageCount: number, teamId?: string, agentId?: string) => Promise<void>;
+  notifyPipeline?: (
+    instanceId: string,
+    sessionId: string,
+    messageCount: number,
+    teamId?: string,
+    agentId?: string,
+    notificationIds?: string[],
+  ) => Promise<void>;
 
   /** Quota manager for memory/credit limit checks and usage reporting (service mode). */
   quotaManager?: import("../core/quota/quota-manager.js").QuotaManager;
@@ -466,6 +474,7 @@ const routeTable: Record<string, RouteHandler> = {
   [`${V2_PREFIX}/task/delete`]: handleTaskDelete, // @deprecated 改用 /v3/meta/task/delete
   // ── end @deprecated v2 entity 路由 ──
   [`${V2_PREFIX}/pipeline/status`]: handlePipelineStatus,
+  [`${V2_PREFIX}/pipeline/recovery/release`]: handlePipelineRecoveryRelease,
 };
 
 export async function handleV2Route(
@@ -678,19 +687,19 @@ export function yieldL0IngestTurn(): Promise<void> {
 // at most one transaction runs before Node gets another I/O turn.
 const sqliteL0WriteTails = new WeakMap<IMemoryStore, Promise<void>>();
 
-async function upsertL0WithFairScheduling(
+async function insertL0WithFairScheduling(
   store: IMemoryStore,
   record: L0Record,
   embedding: Float32Array | undefined,
-): Promise<boolean> {
+): Promise<L0InsertResult> {
   if (store.supportsDeferredEmbedding !== true) {
-    return await store.upsertL0(record, embedding);
+    return await store.insertL0IfAbsent(record, embedding);
   }
 
   const previous = sqliteL0WriteTails.get(store) ?? Promise.resolve();
   const operation = previous
     .then(() => yieldL0IngestTurn())
-    .then(() => store.upsertL0(record, embedding));
+    .then(() => store.insertL0IfAbsent(record, embedding));
   const settled = operation.then(
     () => undefined,
     () => undefined,
@@ -758,10 +767,31 @@ async function handleConversationAdd(body: unknown, auth: V2AuthContext, request
   const embedding = deps.getEmbedding();
   const acceptedIds: string[] = [];
   const acceptedRecords: L0Record[] = [];
+  const insertedRecords: L0Record[] = [];
   const ingestBaseMs = Date.now();
+  const notifyAcceptedUsers = async (): Promise<Error | undefined> => {
+    if (!deps.notifyPipeline) return undefined;
+    const userRecords = acceptedRecords.filter((record) => record.role === "user");
+    if (userRecords.length === 0) return undefined;
+    try {
+      await deps.notifyPipeline(
+        auth.serviceId,
+        session_id,
+        userRecords.length,
+        iso?.teamId,
+        iso?.agentId,
+        userRecords.map((record) => record.id),
+      );
+      return undefined;
+    } catch (err) {
+      const error = err instanceof Error ? err : new Error(String(err));
+      deps.logger.warn(`${TAG} Pipeline notify failed for ${session_id}: ${error.message}`);
+      return error;
+    }
+  };
 
   for (const [index, msg] of messages.entries()) {
-    const id = `msg-${randomUUID().replace(/-/g, "").slice(0, 12)}`;
+    const id = msg.id ?? `msg-${randomUUID().replace(/-/g, "").slice(0, 12)}`;
     const ingestRecordedAtMs = ingestBaseMs + index;
     const recordedAtMs = msg.recorded_at
       ? new Date(msg.recorded_at).getTime()
@@ -786,15 +816,16 @@ async function handleConversationAdd(body: unknown, auth: V2AuthContext, request
       try { emb = await embedding.embed(msg.content); } catch (e) { console.warn(`[v2-router] L0 embedding failed:`, e); }
     }
 
-    const persisted = await upsertL0WithFairScheduling(store, record, emb);
-    if (!persisted) {
+    const writeResult = await insertL0WithFairScheduling(store, record, emb);
+    if (writeResult.status === "failed") {
+      await notifyAcceptedUsers();
       deps.logger.error(
         `${TAG} L0 store write failed for session=${session_id}; ` +
         `stopping batch at index=${index} accepted=${acceptedIds.length}`,
       );
       return errorEnvelope(
         503,
-        "L0 store write failed; retry the unaccepted messages",
+        "L0 store write failed; retry the full batch with the same message ids",
         requestId,
         {
           retryable: true,
@@ -806,23 +837,44 @@ async function handleConversationAdd(body: unknown, auth: V2AuthContext, request
         },
       );
     }
+    if (writeResult.status === "conflict") {
+      const notifyError = await notifyAcceptedUsers();
+      if (notifyError) {
+        return errorEnvelope(
+          503,
+          "Earlier L0 messages persisted but pipeline notification failed; retry the full batch with the same message ids",
+          requestId,
+          {
+            retryable: true,
+            accepted_ids: acceptedIds,
+            accepted_versions: acceptedIds.map(() => "v1"),
+            accepted_count: acceptedIds.length,
+            failed_index: index,
+            total_count: acceptedIds.length,
+          },
+        );
+      }
+      deps.logger.warn(
+        `${TAG} L0 immutable id conflict for session=${session_id}; ` +
+        `stopping batch at index=${index} accepted=${acceptedIds.length}`,
+      );
+      return errorEnvelope(
+        409,
+        "Message id already exists with different immutable content or scope",
+        requestId,
+        {
+          retryable: false,
+          accepted_ids: acceptedIds,
+          accepted_versions: acceptedIds.map(() => "v1"),
+          accepted_count: acceptedIds.length,
+          failed_index: index,
+          total_count: acceptedIds.length,
+        },
+      );
+    }
     acceptedIds.push(id);
     acceptedRecords.push(record);
-  }
-
-  // Notify pipeline: trigger async L1 extraction (service mode).
-  // Each role=user message counts as one conversation round for threshold/timer logic.
-  // teamId/agentId 透传给 captureAtomic 决定 hash slot 与锁粒度。
-  if (deps.notifyPipeline) {
-    const rounds = messages.filter((m) => m.role === "user").length;
-    if (rounds > 0) {
-      try {
-        await deps.notifyPipeline(auth.serviceId, session_id, rounds, iso?.teamId, iso?.agentId);
-      } catch (err) {
-        // Non-fatal: L0 is already persisted, pipeline will catch up later
-        deps.logger.warn(`${TAG} Pipeline notify failed for ${session_id}: ${err instanceof Error ? err.message : String(err)}`);
-      }
-    }
+    if (writeResult.status === "inserted") insertedRecords.push(record);
   }
 
   // Standalone-only: mirror L0 to <dataDir>/conversations/<date>.jsonl.
@@ -835,7 +887,7 @@ async function handleConversationAdd(body: unknown, auth: V2AuthContext, request
     if (storage) {
       try {
         const linesByRecordKey = new Map<string, string[]>();
-        for (const record of acceptedRecords) {
+        for (const record of insertedRecords) {
           const recordKey = StoragePaths.conversation(formatLocalDateForJsonl(new Date(record.recordedAt)));
           const lines = linesByRecordKey.get(recordKey) ?? [];
           lines.push(JSON.stringify({
@@ -863,8 +915,27 @@ async function handleConversationAdd(body: unknown, auth: V2AuthContext, request
   }
 
   // Report memory usage (non-fatal)
-  if (deps.quotaManager && acceptedIds.length > 0) {
-    deps.quotaManager.reportMemoryAdded(auth.serviceId, acceptedIds.length).catch(() => {});
+  if (deps.quotaManager && insertedRecords.length > 0) {
+    deps.quotaManager.reportMemoryAdded(auth.serviceId, insertedRecords.length).catch(() => {});
+  }
+
+  // Notify after all durable L0-side effects. Duplicate stable-id retries are
+  // deliberately included: LocalStateBackend atomically de-duplicates the
+  // notification ids, closing the crash gap between L0 insert and scheduling.
+  const notifyError = await notifyAcceptedUsers();
+  if (notifyError) {
+    return errorEnvelope(
+      503,
+      "L0 persisted but pipeline notification failed; retry with the same message ids",
+      requestId,
+      {
+        retryable: true,
+        accepted_ids: acceptedIds,
+        accepted_versions: acceptedIds.map(() => "v1"),
+        accepted_count: acceptedIds.length,
+        total_count: acceptedIds.length,
+      },
+    );
   }
 
   return successEnvelope<ConversationAddData>(
@@ -2194,15 +2265,38 @@ async function handleCoreWrite(body: unknown, _auth: V2AuthContext, requestId: s
 // Service mode returns 404 (route not exposed).
 // ─────────────────────────────────────────────────────────────────────────
 
+interface PipelineTaskScope {
+  instance_id: string;
+  session_id: string;
+  team_id?: string;
+  agent_id?: string;
+}
+
+interface PipelineProfileScope {
+  instance_id: string;
+  team_id?: string;
+  agent_id?: string;
+}
+
 interface LayerStatus {
   /** Tasks waiting to be consumed (in queue). */
   queued: number;
+  /** Durable successor tasks intentionally withheld by the drain gate. */
+  held: number;
   /** Tasks consumed by worker but not yet completed/failed. */
   running: number;
   /** Distinct sessionIds of queued tasks (for diagnostics). */
   queued_sessions: string[];
+  /** Exact isolation scopes of queued tasks. */
+  queued_scopes: PipelineTaskScope[];
+  /** Distinct sessionIds of held tasks (for operator recovery diagnostics). */
+  held_sessions: string[];
+  /** Exact isolation scopes of held tasks. */
+  held_scopes: PipelineTaskScope[];
   /** Distinct sessionIds of running tasks (for diagnostics). */
   running_sessions: string[];
+  /** Exact isolation scopes of running tasks. */
+  running_scopes: PipelineTaskScope[];
   /** True iff queued===0 && running===0. */
   idle: boolean;
 }
@@ -2211,10 +2305,26 @@ interface PipelineStatusData {
   l1: LayerStatus;
   l2: LayerStatus;
   l3: LayerStatus;
+  /** Permanent fail-closed L2/L3 gates created by historical L1 recovery. */
+  downstream_recovery_fences: {
+    count: number;
+    scopes: PipelineProfileScope[];
+  };
 }
 
 function emptyLayer(): LayerStatus {
-  return { queued: 0, running: 0, queued_sessions: [], running_sessions: [], idle: true };
+  return {
+    queued: 0,
+    held: 0,
+    running: 0,
+    queued_sessions: [],
+    queued_scopes: [],
+    held_sessions: [],
+    held_scopes: [],
+    running_sessions: [],
+    running_scopes: [],
+    idle: true,
+  };
 }
 
 async function handlePipelineStatus(
@@ -2244,6 +2354,8 @@ async function handlePipelineStatus(
   }
 
   const queued = await deps.stateBackend.listQueuedTasks();
+  const held = await deps.stateBackend.listHeldTasks?.() ?? [];
+  const downstreamRecoveryFences = await deps.stateBackend.listDownstreamRecoveryFences?.() ?? [];
   const running = deps.pipelineWorker.getRunningTasks();
 
   const layers: Record<"L1" | "L2" | "L3", LayerStatus> = {
@@ -2262,32 +2374,72 @@ async function handlePipelineStatus(
     L2: new Set(),
     L3: new Set(),
   };
+  const heldSessionSets: Record<"L1" | "L2" | "L3", Set<string>> = {
+    L1: new Set(),
+    L2: new Set(),
+    L3: new Set(),
+  };
+  const queuedScopeMaps = { L1: new Map<string, PipelineTaskScope>(), L2: new Map<string, PipelineTaskScope>(), L3: new Map<string, PipelineTaskScope>() };
+  const heldScopeMaps = { L1: new Map<string, PipelineTaskScope>(), L2: new Map<string, PipelineTaskScope>(), L3: new Map<string, PipelineTaskScope>() };
+  const runningScopeMaps = { L1: new Map<string, PipelineTaskScope>(), L2: new Map<string, PipelineTaskScope>(), L3: new Map<string, PipelineTaskScope>() };
+  const addScope = (target: Map<string, PipelineTaskScope>, task: TaskPayload): void => {
+    const scope: PipelineTaskScope = {
+      instance_id: task.instanceId,
+      session_id: task.sessionId,
+      ...(task.teamId ? { team_id: task.teamId } : {}),
+      ...(task.agentId ? { agent_id: task.agentId } : {}),
+    };
+    target.set(JSON.stringify(scope), scope);
+  };
 
   for (const t of queued) {
     if (t.type === "L1" || t.type === "L2" || t.type === "L3") {
       layers[t.type].queued++;
       queuedSessionSets[t.type].add(t.sessionId);
+      addScope(queuedScopeMaps[t.type], t);
     }
     // "flush" tasks behave like L1 work (see executor.executeFlush fallback);
     // tally them under L1 so the seed-v2 idle wait doesn't miss them.
     if (t.type === "flush") {
       layers.L1.queued++;
       queuedSessionSets.L1.add(t.sessionId);
+      addScope(queuedScopeMaps.L1, t);
+    }
+  }
+  for (const t of held) {
+    if (t.type === "L1" || t.type === "L2" || t.type === "L3") {
+      layers[t.type].held++;
+      heldSessionSets[t.type].add(t.sessionId);
+      addScope(heldScopeMaps[t.type], t);
+    }
+    if (t.type === "flush") {
+      layers.L1.held++;
+      heldSessionSets.L1.add(t.sessionId);
+      addScope(heldScopeMaps.L1, t);
     }
   }
   for (const t of running) {
     if (t.type === "L1" || t.type === "L2" || t.type === "L3") {
       layers[t.type].running++;
       runningSessionSets[t.type].add(t.sessionId);
+      addScope(runningScopeMaps[t.type], t);
     }
     if (t.type === "flush") {
       layers.L1.running++;
       runningSessionSets.L1.add(t.sessionId);
+      addScope(runningScopeMaps.L1, t);
     }
   }
   for (const k of ["L1", "L2", "L3"] as const) {
     layers[k].queued_sessions = Array.from(queuedSessionSets[k]).sort();
+    layers[k].queued_scopes = Array.from(queuedScopeMaps[k].values())
+      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+    layers[k].held_sessions = Array.from(heldSessionSets[k]).sort();
+    layers[k].held_scopes = Array.from(heldScopeMaps[k].values())
+      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
     layers[k].running_sessions = Array.from(runningSessionSets[k]).sort();
+    layers[k].running_scopes = Array.from(runningScopeMaps[k].values())
+      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
     layers[k].idle = layers[k].queued === 0 && layers[k].running === 0;
   }
 
@@ -2295,9 +2447,68 @@ async function handlePipelineStatus(
     l1: layers.L1,
     l2: layers.L2,
     l3: layers.L3,
+    downstream_recovery_fences: {
+      count: downstreamRecoveryFences.length,
+      scopes: downstreamRecoveryFences.map((scope) => ({
+        instance_id: scope.instanceId,
+        ...(scope.teamId ? { team_id: scope.teamId } : {}),
+        ...(scope.agentId ? { agent_id: scope.agentId } : {}),
+      })),
+    },
   };
 
   return successEnvelope<PipelineStatusData>(data, requestId);
+}
+
+export async function handlePipelineRecoveryRelease(
+  body: unknown,
+  _auth: V2AuthContext,
+  requestId: string,
+  deps: V2RouterDeps,
+): Promise<ApiResponseEnvelope> {
+  if (deps.deployMode !== "standalone") return errorEnvelope(404, "Not found", requestId);
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return errorEnvelope(400, "Request body must be an object", requestId);
+  }
+  const releaseIdRaw = (body as { release_id?: unknown }).release_id;
+  if (typeof releaseIdRaw !== "string"
+    || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(releaseIdRaw.trim())) {
+    return errorEnvelope(
+      400,
+      "release_id is required and must be a safe non-empty string of at most 128 characters",
+      requestId,
+    );
+  }
+  const releaseId = releaseIdRaw.trim();
+  const maxSessions = Number((body as { max_sessions?: unknown }).max_sessions ?? 1);
+  if (!Number.isSafeInteger(maxSessions) || maxSessions < 1 || maxSessions > 100) {
+    return errorEnvelope(400, "max_sessions must be an integer between 1 and 100", requestId);
+  }
+  if (!deps.stateBackend?.releaseHeldTasks) {
+    return errorEnvelope(503, "State backend does not support durable recovery release", requestId);
+  }
+  try {
+    const released = await deps.stateBackend.releaseHeldTasks({
+      includeRecovery: true,
+      recoveryOnly: true,
+      maxTasks: maxSessions,
+      releaseId,
+    });
+    return successEnvelope({
+      release_id: releaseId,
+      released,
+      approved_max_sessions: maxSessions,
+    }, requestId);
+  } catch (error) {
+    if (error instanceof ReleaseOperationConflictError) {
+      return errorEnvelope(
+        409,
+        "release_id was already used with different release parameters",
+        requestId,
+      );
+    }
+    throw error;
+  }
 }
 
 // ============================

@@ -36,6 +36,7 @@ import type {
   L1PaginatedResult,
   ProfileCountFilter,
   IsolationFilter,
+  L0InsertResult,
   L0Record,
   AuditEntry,
   AuditQueryFilter,
@@ -251,6 +252,8 @@ export class TcvdbMemoryStore implements IMemoryStore {
   private readonly memoryPromptSettingLogsCollection: string;
   private readonly memoryGenerationRefsCollection: string;
   private degraded = false;
+  /** Serialize same-id create decisions inside one service process. */
+  private readonly l0InsertTails = new Map<string, Promise<void>>();
 
   /** Promise that resolves when async init completes. */
   private _initPromise: Promise<void> | undefined;
@@ -1068,6 +1071,52 @@ export class TcvdbMemoryStore implements IMemoryStore {
   }
 
   // ── L0 Write Operations ──────────────────────────────────
+
+  async insertL0IfAbsent(record: L0Record, _embedding?: Float32Array): Promise<L0InsertResult> {
+    const previous = this.l0InsertTails.get(record.id) ?? Promise.resolve();
+    const operation = previous.then(async (): Promise<L0InsertResult> => {
+      await this._ensureInit();
+      if (this.degraded) return { status: "failed" };
+
+      const response = await this.client.query(this.l0Collection, {
+        documentIds: [record.id],
+        limit: 1,
+        retrieveVector: false,
+        outputFields: L0_OUTPUT_FIELDS,
+      });
+      const existing = response.documents?.[0];
+      if (existing) {
+        const duplicate = String(existing.session_key ?? "") === record.sessionKey
+          && String(existing.session_id ?? "") === (record.sessionId || DEFAULT_ISOLATION_ID)
+          && String(existing.team_id ?? "") === (record.teamId ?? "")
+          && String(existing.task_id ?? "") === (record.taskId ?? "")
+          && String(existing.user_id ?? "") === (record.userId || DEFAULT_ISOLATION_ID)
+          && String(existing.agent_id ?? "") === (record.agentId || DEFAULT_ISOLATION_ID)
+          && String(existing.role ?? "") === record.role
+          && String(existing.message_text ?? "") === record.messageText;
+        return { status: duplicate ? "duplicate" : "conflict" };
+      }
+
+      await this._upsertL0Async(record);
+      return { status: "inserted" };
+    });
+    const settled = operation.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.l0InsertTails.set(record.id, settled);
+
+    try {
+      return await operation;
+    } catch (err) {
+      this.logger?.warn(`${TAG} [L0-insert] FAILED id=${record.id}: ${err instanceof Error ? err.message : String(err)}`);
+      return { status: "failed" };
+    } finally {
+      if (this.l0InsertTails.get(record.id) === settled) {
+        this.l0InsertTails.delete(record.id);
+      }
+    }
+  }
 
   async upsertL0(record: L0Record, _embedding?: Float32Array): Promise<boolean> {
     try {

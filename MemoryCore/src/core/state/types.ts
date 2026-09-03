@@ -92,11 +92,47 @@ export interface CaptureAtomicParams {
   nowMs: number;
   /** 本次增加的对话轮数（每个 role=user 的消息算一轮）。默认 1。 */
   rounds: number;
+  /** Stable L0 ids used to make the L0→pipeline notification replay-safe. */
+  notificationIds?: string[];
 }
 
 export interface CaptureAtomicResult {
   triggered: boolean;
   conversationCount: number;
+}
+
+export interface ReleaseHeldTasksOptions {
+  includeRecovery?: boolean;
+  recoveryOnly?: boolean;
+  maxTasks?: number;
+  /**
+   * Stable operator operation id. When present, LocalStateBackend records the
+   * normalized parameters and result in the same durable snapshot as the queue
+   * move. A retry with the same id is therefore safe after an uncertain HTTP
+   * response; reusing the id with different parameters is rejected.
+   */
+  releaseId?: string;
+}
+
+/**
+ * Agent/profile scope whose L2/L3 derivation is blocked after historical L1
+ * recovery. The fence is intentionally independent of a session because L2
+ * and L3 aggregate every session owned by the same agent profile.
+ */
+export interface DownstreamRecoveryFenceScope {
+  instanceId: string;
+  teamId?: string;
+  agentId?: string;
+}
+
+export class ReleaseOperationConflictError extends Error {
+  readonly releaseId: string;
+
+  constructor(releaseId: string) {
+    super(`release operation ${releaseId} was already completed with different parameters`);
+    this.name = "ReleaseOperationConflictError";
+    this.releaseId = releaseId;
+  }
 }
 
 // ============================
@@ -142,6 +178,24 @@ export interface IStateBackend {
    * full queue scans. Local backend (standalone) MUST implement.
    */
   listQueuedTasks?(): Promise<TaskPayload[]>;
+  /** Persist work that must survive restart but is not yet eligible to consume. */
+  holdTask?(task: TaskPayload): Promise<void>;
+  /** Atomically replace one leased task with a durable held successor. */
+  holdTaskAndAck?(task: TaskPayload, ackTaskId: string): Promise<void>;
+  /** Move eligible held work back to the runnable queue in one durable update. */
+  releaseHeldTasks?(options?: ReleaseHeldTasksOptions): Promise<number>;
+  /** Snapshot held work for operator-facing diagnostics. */
+  listHeldTasks?(): Promise<TaskPayload[]>;
+  /**
+   * Persist a fail-closed agent/profile fence before historical recovery L1
+   * writes begin. This API is intentionally one-way in this release: a future
+   * reviewed downstream-recovery workflow must define the durable clear path.
+   */
+  markDownstreamRecoveryFence?(instanceId: string, teamId?: string, agentId?: string): Promise<void>;
+  /** Check whether automatic L2/L3 derivation is fenced for this profile. */
+  hasDownstreamRecoveryFence?(instanceId: string, teamId?: string, agentId?: string): Promise<boolean>;
+  /** List durable profile fences for operator-facing status/diagnostics. */
+  listDownstreamRecoveryFences?(): Promise<DownstreamRecoveryFenceScope[]>;
   /** 认领超时未 ACK 的 pending 消息 (XPENDING + XCLAIM) */
   claimStaleTasks?(workerId: string, minIdleMs: number, count: number): Promise<TaskPayload[]>;
 

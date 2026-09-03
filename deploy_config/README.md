@@ -3,15 +3,21 @@
 ~~This directory only documented the Ubuntu deployment path.~~
 ~~The macOS Docker Desktop path used `docker-compose.macos.yml`,
 `macos.env.example`, and `deploy-macos.sh`.~~
-The macOS Docker Desktop path now uses `docker-compose.macos.yml`,
+~~The macOS Docker Desktop path now uses `docker-compose.macos.yml`,
 `docker-compose.pipeline-paused.yml`, `macos.env.example`, and
 `deploy-macos.sh`. The deployment script always includes the paused overlay,
-so a restart cannot silently resume historical L1/L2/L3 consumption. Shared
-Hub images are reused by default; set `PULL_SHARED_IMAGES=1` only for an
-intentional image refresh. A local Proxy build is never overwritten by that
-pull. Set `BUILD_MEMORY_CORE_IMAGE=1` or `BUILD_PROXY_IMAGE=1` to rebuild the
-corresponding versioned local image with the same npm mirror and Docker build
-proxy. After both images pass deployment acceptance, set their build flags to
+so a restart cannot silently resume historical L1/L2/L3 consumption.~~
+The macOS Docker Desktop path uses `docker-compose.macos.yml`,
+`macos.env.example`, and `deploy-macos.sh`. A normal deployment explicitly
+runs the pipeline worker even if an older `.env` still contains a paused value.
+Use `deploy-macos.sh --pipeline-paused` only for an explicit emergency hold;
+that mode adds `docker-compose.pipeline-paused.yml`. The next normal deployment
+returns the worker to running mode. Shared Hub images are reused by default;
+set `PULL_SHARED_IMAGES=1` only for an intentional image refresh. A local Proxy
+build is never overwritten by that pull. Set `BUILD_MEMORY_CORE_IMAGE=1` or
+`BUILD_PROXY_IMAGE=1` to rebuild the corresponding versioned local image with
+the same npm mirror and Docker build proxy. After both images pass deployment
+acceptance, set their build flags to
 `0`; restart-only runs require the exact local tags and do not refill BuildKit
 cache. Both Proxy services mount `/tmp` as a bounded tmpfs so the tsx loader can
 start even when Docker's overlay storage is under pressure. The auth
@@ -21,6 +27,72 @@ token is never committed.
 Memory Core SQLite uses the required external
 Docker volume `MEMORY_CORE_VOLUME_NAME`, keeping WAL/checkpoint I/O inside
 Docker's Linux VM instead of the macOS `grpcfuse` bind mount.
+
+Memory Core also persists the standalone pipeline queue, session counters, and
+timers to `.metadata/pipeline-state.json` in that named volume. A container
+recreate reloads queued work automatically; leased but unacknowledged tasks are
+replayed. To bridge an older memory-only Core without losing its pending session
+scopes, use the guarded one-time recreate command:
+
+```bash
+DOCKER_BIN=/usr/local/bin/docker ./deploy_config/deploy-macos.sh \
+  --pipeline-paused --restore-pipeline-recovery
+```
+
+It builds the replacement first, captures a fresh content-free manifest from
+the still-running old Core, stops the only state writer, dry-runs and applies
+the restore in a network-isolated one-shot container, and starts the replacement
+paused. Before the state change it runs SQLite `quick_check`, checkpoints WAL,
+and writes a verified full-volume archive under `runtime/recovery-backups/`;
+the restore receipt records both image IDs, the manifest/state hashes, counts,
+and backup path. Never run the restore script inside a live Core. Because the
+old local backend cannot expose process-local timers and buffers, the bridge
+conservatively registers every tenancy scope that has durable L0 data, not only
+the scopes already visible in its queue. `PIPELINE_RECOVERY_MAX_SESSIONS`
+(default `50`) is a hard bridge limit. All recovered scopes start in the
+durable held set, so recreating or unpausing Core spends no LLM calls by itself.
+The deploy script always enables ordinary L1 drain and always disables automatic
+recovery release, overriding stale `.env` toggles. Consequently a normal
+deployment cannot remain silently paused, while every historical recovery scope
+requires a separate reviewed release. Each release processes at most one L1
+batch before any remaining backlog is held again. Recovery L1 tasks never
+cascade into L2/L3 automatically; downstream historical reconstruction is a
+separate cost-reviewed operation.
+The first durable recovery task also establishes a permanent agent/profile-level
+downstream fence before its L1 body can run. While that fence exists, later
+ordinary L1 completions record pending L2 work but do not arm L2 timers, and any
+already queued L2/L3 task is acknowledged without executing or cascading. The
+fence survives task ACK, release retries, and container restarts. This release
+does not expose a clear operation; a future downstream-recovery approval flow
+must define an idempotent clear-and-enqueue transaction. Inspect the current
+count and exact profile scopes in
+`/v2/pipeline/status.data.downstream_recovery_fences`.
+Release only the reviewed number of held recovery scopes; the default is one,
+and every released scope runs at most one additional L1 batch before it is held
+again:
+
+```bash
+/usr/local/bin/docker exec tdai-memory-core \
+  node /app/scripts/release-pipeline-recovery.mjs \
+    --release-id recovery-20260903-batch-001 --max-sessions 1
+```
+
+The operator must choose a new `--release-id` for each newly approved batch and
+reuse that exact id and limit for every retry. The helper creates its mode-`0600`
+pending operation before calling Core; Core
+replays the recorded result for identical parameters and returns `409` if the
+id is reused with a different limit. Success is recorded in an immutable
+receipt before the pending file is removed.
+If Core stops with an approved recovery L1 still in flight, restart reconciliation
+returns that exact scope to held (coalescing any queued retry) and requires a new
+reviewed release id before it can run again.
+
+This authenticated localhost call never changes sticky `.env` flags. Confirm
+`held`, `queued`, and their exact scopes through `/v2/pipeline/status` before
+each subsequent release. The bridge is resumable after an interrupted stop or
+container replacement: it reuses the immutable manifest, receipt, image digest,
+and verified backup. It refuses digest drift and refuses a second bridge after
+the successful deployment marker is written.
 
 The repository Proxy includes a narrowly scoped SiliconFlow compatibility rule
 for `THUDM/GLM-Z1-9B-0414`: a `tool_choice=required` request pins the first

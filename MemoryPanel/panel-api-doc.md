@@ -400,7 +400,7 @@ POST /api/v1/skill/list
 |---|---|---|---|
 | team_id | string | 是 | 团队 ID |
 | agent_id | string | 是 | 目标 Agent |
-| messages | object[] | 是 | `[{ role, content, ts? }]`，≤ 100 条 |
+| messages | object[] | 是 | ~~`[{ role, content, ts? }]`~~ 当前为 `[{ id?, role, content, ts? }]`，≤ 100 条；`id` 原样转发给 Core，用于幂等重试，`ts` 转为 Core 的 `timestamp` |
 | session_id | string | 否 | 会话 ID，缺省自动生成 `imported-{ts}` |
 
 **响应** `data`
@@ -421,7 +421,7 @@ POST /api/v1/skill/list
 {
   "team_id": "t_1",
   "agent_id": "agt_1",
-  "messages": [ { "role": "user", "content": "帮我看看这个 bug" } ]
+  "messages": [ { "id": "msg-import-0001", "role": "user", "content": "帮我看看这个 bug" } ]
 }
 
 // 响应
