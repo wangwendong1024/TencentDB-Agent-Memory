@@ -39,10 +39,13 @@ DOCKER_BIN=/usr/local/bin/docker ./deploy_config/deploy-macos.sh \
   --pipeline-paused --restore-pipeline-recovery
 ```
 
-It builds the replacement first, captures a fresh content-free manifest from
-the still-running old Core, stops the only state writer, dry-runs and applies
-the restore in a network-isolated one-shot container, and starts the replacement
-paused. Before the state change it runs SQLite `quick_check`, checkpoints WAL,
+It builds the replacement first, stops Hub/Proxy ingress, waits five seconds
+for tail writes, then samples a fresh content-free manifest every two seconds.
+Only two consecutive matching consistency fingerprints may advance the bridge;
+after 15 changing samples it fails closed, leaves the old Core running, and
+restores ingress. Once stable, it stops the only state writer, dry-runs and
+applies the restore in a network-isolated one-shot container, and starts the
+replacement paused. Before the state change it runs SQLite `quick_check`, checkpoints WAL,
 and writes a verified full-volume archive under `runtime/recovery-backups/`;
 the restore receipt records both image IDs, the manifest/state hashes, counts,
 and backup path. Never run the restore script inside a live Core. Because the

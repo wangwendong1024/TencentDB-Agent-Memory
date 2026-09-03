@@ -104,9 +104,27 @@ DOCKER_BUILD_NO_PROXY="${DOCKER_BUILD_NO_PROXY:-localhost,127.0.0.1,host.docker.
 BUILD_MEMORY_CORE_IMAGE="${BUILD_MEMORY_CORE_IMAGE:-1}"
 BUILD_PROXY_IMAGE="${BUILD_PROXY_IMAGE:-0}"
 PIPELINE_RECOVERY_MAX_SESSIONS="${PIPELINE_RECOVERY_MAX_SESSIONS:-50}"
+PIPELINE_RECOVERY_SNAPSHOT_SETTLE_SECONDS="${PIPELINE_RECOVERY_SNAPSHOT_SETTLE_SECONDS:-5}"
+PIPELINE_RECOVERY_SNAPSHOT_MAX_ATTEMPTS="${PIPELINE_RECOVERY_SNAPSHOT_MAX_ATTEMPTS:-15}"
+PIPELINE_RECOVERY_SNAPSHOT_INTERVAL_SECONDS="${PIPELINE_RECOVERY_SNAPSHOT_INTERVAL_SECONDS:-2}"
 if [[ "$BUILD_MEMORY_CORE_IMAGE" != "0" && "$BUILD_MEMORY_CORE_IMAGE" != "1" ]] ||
    [[ "$BUILD_PROXY_IMAGE" != "0" && "$BUILD_PROXY_IMAGE" != "1" ]]; then
   echo "BUILD_MEMORY_CORE_IMAGE and BUILD_PROXY_IMAGE must be 0 or 1" >&2
+  exit 1
+fi
+case "$PIPELINE_RECOVERY_SNAPSHOT_SETTLE_SECONDS:$PIPELINE_RECOVERY_SNAPSHOT_MAX_ATTEMPTS:$PIPELINE_RECOVERY_SNAPSHOT_INTERVAL_SECONDS" in
+  *[!0-9:]*)
+    echo "Pipeline recovery snapshot timing values must be positive integers" >&2
+    exit 1
+    ;;
+esac
+if (( PIPELINE_RECOVERY_SNAPSHOT_SETTLE_SECONDS < 1
+   || PIPELINE_RECOVERY_SNAPSHOT_SETTLE_SECONDS > 300
+   || PIPELINE_RECOVERY_SNAPSHOT_MAX_ATTEMPTS < 2
+   || PIPELINE_RECOVERY_SNAPSHOT_MAX_ATTEMPTS > 100
+   || PIPELINE_RECOVERY_SNAPSHOT_INTERVAL_SECONDS < 1
+   || PIPELINE_RECOVERY_SNAPSHOT_INTERVAL_SECONDS > 60 )); then
+  echo "Pipeline recovery snapshot timing values are outside the safe bounds" >&2
   exit 1
 fi
 
@@ -385,22 +403,44 @@ if [[ "$restore_pipeline_recovery" == "true" ]]; then
     "$DOCKER_BIN" cp \
       "$REPO_ROOT/MemoryCore/scripts/snapshot-pipeline-recovery.mjs" \
       tdai-memory-core:/tmp/snapshot-pipeline-recovery.mjs
-    snapshot_one="$("$DOCKER_BIN" exec \
-      --env "PIPELINE_RECOVERY_SOURCE_IMAGE_ID=$source_core_image_id" \
-      --env "PIPELINE_RECOVERY_TARGET_IMAGE_ID=$target_core_image_id" \
-      --env "PIPELINE_RECOVERY_MAX_SESSIONS=$PIPELINE_RECOVERY_MAX_SESSIONS" \
-      tdai-memory-core node /tmp/snapshot-pipeline-recovery.mjs)"
-    sleep 1
-    snapshot_two="$("$DOCKER_BIN" exec \
-      --env "PIPELINE_RECOVERY_SOURCE_IMAGE_ID=$source_core_image_id" \
-      --env "PIPELINE_RECOVERY_TARGET_IMAGE_ID=$target_core_image_id" \
-      --env "PIPELINE_RECOVERY_MAX_SESSIONS=$PIPELINE_RECOVERY_MAX_SESSIONS" \
-      tdai-memory-core node /tmp/snapshot-pipeline-recovery.mjs)"
-    printf '%s\n' "$snapshot_one" "$snapshot_two"
-    SNAPSHOT_ONE="$snapshot_one" SNAPSHOT_TWO="$snapshot_two" \
-    PIPELINE_RECOVERY_MAX_SESSIONS="$PIPELINE_RECOVERY_MAX_SESSIONS" \
-      /usr/bin/python3 -c \
-        'import json, os, sys; a=json.loads(os.environ["SNAPSHOT_ONE"]); b=json.loads(os.environ["SNAPSHOT_TWO"]); limit=int(os.environ["PIPELINE_RECOVERY_MAX_SESSIONS"]); stable=a.get("consistencyFingerprint")==b.get("consistencyFingerprint"); selected=int(b.get("selectedSessionCount", -1)); ok=stable and 0 <= selected <= limit; sys.exit(0 if ok else "recovery snapshots changed or exceed the approved session limit")'
+    echo "Waiting ${PIPELINE_RECOVERY_SNAPSHOT_SETTLE_SECONDS}s for ingress tail writes to settle"
+    sleep "$PIPELINE_RECOVERY_SNAPSHOT_SETTLE_SECONDS"
+    snapshot_previous=""
+    snapshot_stable="false"
+    snapshot_attempt=1
+    while (( snapshot_attempt <= PIPELINE_RECOVERY_SNAPSHOT_MAX_ATTEMPTS )); do
+      if (( snapshot_attempt > 1 )); then
+        sleep "$PIPELINE_RECOVERY_SNAPSHOT_INTERVAL_SECONDS"
+      fi
+      snapshot_current="$("$DOCKER_BIN" exec \
+        --env "PIPELINE_RECOVERY_SOURCE_IMAGE_ID=$source_core_image_id" \
+        --env "PIPELINE_RECOVERY_TARGET_IMAGE_ID=$target_core_image_id" \
+        --env "PIPELINE_RECOVERY_MAX_SESSIONS=$PIPELINE_RECOVERY_MAX_SESSIONS" \
+        tdai-memory-core node /tmp/snapshot-pipeline-recovery.mjs)"
+      snapshot_selected_count="$(SNAPSHOT_CURRENT="$snapshot_current" \
+        PIPELINE_RECOVERY_MAX_SESSIONS="$PIPELINE_RECOVERY_MAX_SESSIONS" \
+        /usr/bin/python3 -c \
+          'import json, os, sys; value=json.loads(os.environ["SNAPSHOT_CURRENT"]); fingerprint=value.get("consistencyFingerprint"); selected=value.get("selectedSessionCount"); limit=int(os.environ["PIPELINE_RECOVERY_MAX_SESSIONS"]); ok=isinstance(fingerprint, str) and bool(fingerprint) and isinstance(selected, int) and not isinstance(selected, bool) and 0 <= selected <= limit; sys.exit(0 if ok else "recovery snapshot is malformed or exceeds the approved session limit"); print(selected)')"
+      printf 'Recovery snapshot stabilization attempt %d/%d: captured %s scopes\n' \
+        "$snapshot_attempt" "$PIPELINE_RECOVERY_SNAPSHOT_MAX_ATTEMPTS" "$snapshot_selected_count"
+      if [[ -n "$snapshot_previous" ]] && \
+         SNAPSHOT_PREVIOUS="$snapshot_previous" SNAPSHOT_CURRENT="$snapshot_current" \
+           /usr/bin/python3 -c \
+             'import json, os, sys; a=json.loads(os.environ["SNAPSHOT_PREVIOUS"]); b=json.loads(os.environ["SNAPSHOT_CURRENT"]); sys.exit(0 if a["consistencyFingerprint"] == b["consistencyFingerprint"] else 1)'; then
+        snapshot_stable="true"
+        echo "Recovery snapshot stabilized on two consecutive samples"
+        break
+      fi
+      if [[ -n "$snapshot_previous" ]]; then
+        echo "Recovery snapshot still changing; waiting for another bounded sample"
+      fi
+      snapshot_previous="$snapshot_current"
+      snapshot_attempt=$((snapshot_attempt + 1))
+    done
+    if [[ "$snapshot_stable" != "true" ]]; then
+      echo "Recovery snapshot did not stabilize after ${PIPELINE_RECOVERY_SNAPSHOT_MAX_ATTEMPTS} attempts" >&2
+      false
+    fi
   fi
   if [[ "$core_exists" == "true" && "$core_running" == "true" ]]; then
     "${compose[@]}" stop memory-core

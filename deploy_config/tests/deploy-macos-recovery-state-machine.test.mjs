@@ -186,7 +186,22 @@ case "$command_name" in
   exec)
     if [[ "$*" == *"snapshot-pipeline-recovery.mjs"* ]]; then
       set_state manifest true
-      printf '{"consistencyFingerprint":"stable-snapshot","selectedSessionCount":3}\n'
+      snapshot_count=0
+      [[ -f "$FAKE_STATE_DIR/snapshot-count" ]] && snapshot_count="$(<"$FAKE_STATE_DIR/snapshot-count")"
+      snapshot_count=$((snapshot_count + 1))
+      set_state snapshot-count "$snapshot_count"
+      case "\${FAKE_SNAPSHOT_MODE:-stable}" in
+        changes-once)
+          if (( snapshot_count == 1 )); then
+            snapshot_fingerprint="moving-snapshot"
+          else
+            snapshot_fingerprint="stable-snapshot"
+          fi
+          ;;
+        always-changing) snapshot_fingerprint="moving-snapshot-$snapshot_count" ;;
+        *) snapshot_fingerprint="stable-snapshot" ;;
+      esac
+      printf '{"consistencyFingerprint":"%s","selectedSessionCount":3}\n' "$snapshot_fingerprint"
       exit 0
     fi
     if [[ "$*" == *"pipeline-recovery-status.mjs --mark-deployment-complete"* ]]; then
@@ -260,7 +275,7 @@ async function prepareHarness(options = {}) {
 
   const source = (await readFile(SOURCE_SCRIPT, "utf8")).replaceAll("\r\n", "\n");
   const hardcodedPythonCalls = source.match(/\/usr\/bin\/python3/g) ?? [];
-  assert.equal(hardcodedPythonCalls.length, 6, "update the test shim when Python call sites change");
+  assert.equal(hardcodedPythonCalls.length, 7, "update the test shim when Python call sites change");
   await writeExecutable(
     path.join(deployDir, "deploy-macos.sh"),
     source.replaceAll("/usr/bin/python3", toBashPath(pythonShim)),
@@ -410,6 +425,7 @@ shasum() {
         FAKE_RECEIPT_SOURCE_IMAGE_ID: receiptSourceImageId,
         FAKE_RECEIPT_TARGET_IMAGE_ID: receiptTargetImageId,
         FAKE_RECEIPT_BACKUP_PATH: receiptBackupPath,
+        FAKE_SNAPSHOT_MODE: options.snapshotMode ?? "stable",
       },
       encoding: "utf8",
       timeout: 15_000,
@@ -548,6 +564,50 @@ test("old running Core takes two stable snapshots before stop and offline restor
     assert.ok(coreStop < volumeCheck);
     assert.ok(volumeCheck < restore);
     assert.ok(restore < recreate);
+  });
+});
+
+test("live snapshot stabilization tolerates one bounded tail-write change", { skip: !BASH }, async () => {
+  await withHarness({
+    coreExists: true,
+    coreRunning: true,
+    corePaused: true,
+    coreImageId: SOURCE_IMAGE_ID,
+    snapshotMode: "changes-once",
+  }, async (result, lines) => {
+    assertSucceeded(result);
+    assert.match(result.stdout, /stabilized on two consecutive samples/);
+    const snapshots = lines.filter((line) => (
+      line.includes("exec") && line.includes("snapshot-pipeline-recovery.mjs")
+    ));
+    assert.equal(snapshots.length, 3, lines.join("\n"));
+    indexOfLine(lines, "stop memory-core");
+    indexOfOfflineRunner(lines, "restore-pipeline-recovery.mjs");
+  });
+});
+
+test("live snapshot stabilization exhaustion restores ingress without stopping Core", { skip: !BASH }, async () => {
+  await withHarness({
+    coreExists: true,
+    coreRunning: true,
+    corePaused: true,
+    coreImageId: SOURCE_IMAGE_ID,
+    snapshotMode: "always-changing",
+  }, async (result, lines) => {
+    assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`);
+    assert.match(result.stderr, /did not stabilize after 15 attempts/);
+    assert.match(result.stderr, /restarting the quiesced ingress/);
+    const snapshots = lines.filter((line) => (
+      line.includes("exec") && line.includes("snapshot-pipeline-recovery.mjs")
+    ));
+    assert.equal(snapshots.length, 15, lines.join("\n"));
+    assert.equal(lines.some((line) => line.includes("stop memory-core")), false);
+    assert.equal(lines.some((line) => (
+      line.includes("PIPELINE_RECOVERY_OFFLINE=1") && line.includes("restore-pipeline-recovery.mjs")
+    )), false);
+    const ingressStop = indexOfLine(lines, "stop memory-hub proxy");
+    const ingressRestart = indexOfLine(lines, "up -d --no-deps memory-hub proxy");
+    assert.ok(ingressStop < ingressRestart);
   });
 });
 
