@@ -126,6 +126,8 @@ export async function extractL1Memories(params: {
     conflictRecallTopK?: number;
     /** Override embedding timeout for capture-path calls (milliseconds) */
     embeddingTimeoutMs?: number;
+    /** Override L1 generation timeout; pipeline callers pass the configured LLM timeout. */
+    llmTimeoutMs?: number;
     /**
      * Host-neutral LLM runner. When provided, used instead of creating
      * a CleanContextRunner (decouples from OpenClaw runtime).
@@ -196,13 +198,17 @@ export async function extractL1Memories(params: {
       model: options.model,
       promptMode: options.promptMode,
       memoryPrompt: options.memoryPrompt,
+      timeoutMs: options.llmTimeoutMs,
       traceContext: { teamId, userId, agentId, sessionId },
       llmRunner: options.llmRunner,
     });
     logger?.debug?.(`${TAG} LLM detected ${scenes.length} scene(s)`);
   } catch (err) {
     logger?.error(`${TAG} LLM extraction failed: ${err instanceof Error ? err.message : String(err)}`);
-    return { success: false, extractedCount: 0, storedCount: 0, records: [], sceneNames: [] };
+    // Extraction failure is retryable pipeline failure, not a valid empty
+    // result. Preserve the original error so the runner cannot advance its L0
+    // cursor and PipelineWorker can apply its existing retry/held semantics.
+    throw err;
   }
 
   // Flatten all memories across scenes. The LLM is only a proposer: a
@@ -479,12 +485,13 @@ async function callLlmExtraction(params: {
   model?: string;
   promptMode?: MemoryPromptMode;
   memoryPrompt?: ResolvedMemoryPrompt;
+  timeoutMs?: number;
   /** Host-neutral LLM runner — when provided, used instead of CleanContextRunner. */
   llmRunner?: LLMRunner;
   /** langfuse 上报身份四元组（team/user/agent/session）。 */
   traceContext?: TraceContext;
 }): Promise<SceneSegment[]> {
-  const { newMessages, backgroundMessages, previousSceneName, config, logger, model, promptMode = "chat", memoryPrompt, llmRunner, traceContext } = params;
+  const { newMessages, backgroundMessages, previousSceneName, config, logger, model, promptMode = "chat", memoryPrompt, timeoutMs, llmRunner, traceContext } = params;
 
   const systemPrompt = composeMemorySystemPrompt(getExtractMemoriesSystemPrompt(promptMode), memoryPrompt);
   const userPrompt = formatExtractionPrompt({
@@ -510,7 +517,7 @@ async function callLlmExtraction(params: {
       prompt: userPrompt,
       systemPrompt,
       taskId: "l1-extraction",
-      timeoutMs: 180_000,
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       ...traceParams,
     });
   } else {
@@ -526,7 +533,7 @@ async function callLlmExtraction(params: {
       prompt: userPrompt,
       systemPrompt,
       taskId: "l1-extraction",
-      timeoutMs: 180_000,
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       ...traceParams,
     });
   }

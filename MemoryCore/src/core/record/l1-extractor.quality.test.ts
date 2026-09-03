@@ -53,6 +53,31 @@ function decision(type: MemoryType, priority: number, sourceMessageIds: unknown 
 }
 
 describe("L1 deterministic quality gate", () => {
+  it("propagates an LLM timeout instead of converting it to an empty success", async () => {
+    const baseDir = await fs.mkdtemp(path.join(os.tmpdir(), "tdai-l1-timeout-"));
+    tempDirs.push(baseDir);
+    const timeoutError = new Error("standalone LLM timed out after 180000 ms");
+
+    const extraction = extractL1Memories({
+      messages: [{
+        id: "timeout-message",
+        role: "user",
+        content: "请永久保留这条经过确认的工程决策，并在提取失败时安全重试。",
+        timestamp: Date.now(),
+      }],
+      sessionKey: "timeout-test",
+      sessionId: "timeout-test",
+      baseDir,
+      config: {},
+      options: {
+        enableDedup: false,
+        llmRunner: { run: async () => { throw timeoutError; } },
+      },
+    });
+
+    await expect(extraction).rejects.toBe(timeoutError);
+  });
+
   it("recognizes Codex tool-process envelopes before the LLM call", () => {
     expect(isToolProcessEnvelope([
       "source_session: codex-hook-example",

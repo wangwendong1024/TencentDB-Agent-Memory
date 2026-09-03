@@ -617,12 +617,21 @@ export function createL1Runner(opts: {
             embeddingService,
             conflictRecallTopK: cfg.embedding.conflictRecallTopK,
             embeddingTimeoutMs: cfg.embedding.captureTimeoutMs ?? cfg.embedding.timeoutMs,
+            llmTimeoutMs: cfg.llm.timeoutMs,
             llmRunner,
           },
           logger,
           instanceId: getInstanceId?.(),
           storage,
         });
+
+        // Fail closed even if a future/custom extractor reports failure as a
+        // result object: only successful extraction may advance the L0 cursor.
+        if (!l1Result.success) {
+          throw new Error(
+            `L1 extraction reported failure for sessionId=${group.sessionId || "(empty)"}`,
+          );
+        }
 
         totalExtracted += l1Result.extractedCount;
         totalStored += l1Result.storedCount;
