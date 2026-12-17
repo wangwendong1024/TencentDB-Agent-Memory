@@ -30,6 +30,11 @@ export interface PutObjectOptions {
   metadata?: Record<string, string>;
   /** Object tags used by COS lifecycle rules. Ignored by local filesystem storage. */
   tags?: Record<string, string>;
+  /**
+   * Once aborted, the backend gives up the write and rejects with `signal.reason`.
+   * A write already on the wire may still land. Backends that cannot cancel may ignore it.
+   */
+  signal?: AbortSignal;
 }
 
 /** A retrieved storage object. */
@@ -95,8 +100,16 @@ export interface ListResult {
  * which swallows errors); callers should handle appropriately.
  */
 export interface IStorageBackend {
-  /** Storage backend identifier for logging/diagnostics. */
-  readonly type: "local" | "cos";
+  /**
+   * Storage backend identifier for logging/diagnostics.
+   *
+   * `rowfs` is the row-view filesystem (ProfileRowStorageBackend): a file
+   * surface over L2/L3 profile rows held in an IMemoryStore.
+   * `mongofs` is the general-purpose file backend over MongoDB documents
+   * (MongoFSBackend): arbitrary keys chunked into the instance's own database,
+   * used as the rowfs others leg in the TCS form (zero disk dependency).
+   */
+  readonly type: "local" | "cos" | "rowfs" | "mongofs";
 
   /**
    * Write an object (create or overwrite).

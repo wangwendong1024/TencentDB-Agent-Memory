@@ -55,6 +55,7 @@ MemoryCore is distributed as a standalone runtime for local development, single-
 - Node.js `>= 22.16.0`
 - npm
 - An OpenAI-compatible LLM API. Read-only queries may not invoke an LLM, but memory extraction and aggregation require valid credentials.
+- **SQLite FTS5 module** for BM25 keyword / hybrid recall. The official Node binaries are not guaranteed to include FTS5 (e.g. v22.13.1 lacks it; v22.23.2 has it). When FTS5 is absent, keyword search silently returns nothing and recall degrades to embedding-only — check `GET /health` → `stores.ftsAvailable`.
 
 ## Quick start
 
@@ -248,6 +249,7 @@ Configuration templates:
 ## Storage and isolation
 
 - Memory and metadata are stored in SQLite.
+- SQLite startup preserves model groups. If a legacy upstream configuration table lacks `group_id`, startup stops without replacing it. Back up and migrate that database before restarting.
 - Files and large objects are stored in the local data directory.
 - Pipeline state is maintained in process.
 - BM25 works without an external embedding service; an OpenAI-compatible embedding API can be configured when needed.
@@ -268,6 +270,16 @@ MemoryCore/
 ├── tdai-gateway*.yaml     Gateway configuration templates
 └── package.json           Node.js package metadata and commands
 ```
+
+## External sources (Task)
+
+Import tasks from external task systems (TAPD, Jira, …) into `meta_tasks`:
+
+- Implementation: `src/task-source/`
+
+> Config goes to the **`tdai-memory-core`** container (not hub) — `TASK_SOURCE_*` is read by
+> `src/task-source/registry.ts`. Panel only forwards `/api/v1/task/source/*` → `/v3/task-source/*`.
+> Wiki and code sources live in MemoryKnowledge instead.
 
 ## Local data utilities
 

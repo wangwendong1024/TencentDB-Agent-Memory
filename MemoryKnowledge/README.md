@@ -11,7 +11,7 @@
 | --- | --- |
 | **LLM-Wiki** | 上传/拉取文档 → LLM 抽取结构化页面 → FTS5 全文检索 + 知识图谱 |
 | **Code-Graph** | `git clone` 仓库 → CodeGraph 索引（符号、调用、文件树）→ 探索查询 |
-| **Auto-Sync**（可选） | 定时扫描 code-graph，FIFO 队列 + worker pool 自动拉取 git 更新并重建索引。默认关闭，见 `docs/data-flow.md` §9。 |
+| **Auto-Sync**（可选） | 定时扫描 code-graph，FIFO 队列 + worker pool 自动拉取 git 更新并重建索引。默认关闭，见下方「可选：Auto-Sync」。 |
 | **Tools** | `POST /v3/tools/list`、`/v3/tools/call`，供 Agent / Kernel 自发现调用 |
 | **状态回调** | ingest/sync 完成后回调 Panel（`TMC_CALLBACK_URL`），再写远端 meta / knowledge |
 
@@ -89,7 +89,7 @@ KNOWLEDGE_SERVICE_URL=http://127.0.0.1:8421
 ## 私有 HTTP(S) Git 仓库
 
 ~~CodeGraph 支持公开 HTTPS 仓库，以及使用 fine-grained PAT 的 `github.com` 私有 HTTPS 仓库。~~
-CodeGraph 现支持公开 HTTP(S) 仓库、使用 fine-grained PAT 的 `github.com` 私有 HTTPS 仓库，以及通过精确 host 限定凭据的可信私有 HTTP(S) Git。SSH 仓库仍不支持。公开 HTTP 不提供传输加密，只建议用于可信网络；私网/环回仓库默认由 SSRF 防护拦截。
+CodeGraph 现支持公开 HTTP(S) 仓库、使用 fine-grained PAT 的 `github.com` 私有 HTTPS 仓库，以及通过精确 host 限定凭据的可信私有 HTTP(S) Git。SSH 仓库支持 `git@host:path` 和 `ssh://`，需在代码平台授权所属用户的公钥。使用平台登录令牌的仓库仅允许 HTTPS，令牌由当前 Git 子进程的 AskPass 提供。公开 HTTP 不提供传输加密，只建议用于可信网络；私网/环回仓库默认由 SSRF 防护拦截。
 
 Token 只从文件读取，不要写进仓库 URL 或 `.env` 真值：
 
@@ -109,13 +109,13 @@ chmod 600 ./secrets/github-token
 -e KNOWLEDGE_GITHUB_TOKEN_FILE=/run/secrets/github-token
 ```
 
-~~镜像内 AskPass 只会对 `github.com` 返回凭据。~~ GitHub 专用凭据仍只响应 `github.com`；通用凭据只响应显式配置的精确 host。Token 不进入 repo URL、Git 命令参数或 CodeGraph 数据库。建议 PAT 仅授权目标仓库的只读权限。
+~~镜像内 AskPass 只会对 `github.com` 返回凭据。~~ GitHub 专用凭据仍只响应 `github.com`；通用凭据只响应显式配置的精确 host。上述文件凭据不进入 repo URL、Git 命令参数或 CodeGraph 数据库。建议 PAT 仅授权目标仓库的只读权限。
 
 通用私有 Git 使用单独的 0600 Token 文件，并同时设置 `KNOWLEDGE_GIT_HTTP_TOKEN_FILE`、`KNOWLEDGE_GIT_HTTP_AUTH_HOST=<host[:port]>` 和可选的 `KNOWLEDGE_GIT_HTTP_USERNAME`（默认 `oauth2`）。AskPass 只在请求的 host 与配置完全一致时返回该凭据；不要在 host 配置中加入 scheme、路径或用户信息。
 
 GitHub HTTPS 拉取默认设置 `KNOWLEDGE_GIT_HTTP_VERSION=HTTP/1.1`。这仍然是 HTTPS：TLS 与证书校验都保持开启，只把 TLS 隧道内的 HTTP 协议固定为 1.1，以规避部分 Clash/Nginx HTTP CONNECT 链路拒绝 HTTP/2。需要恢复 Git/cURL 自动协商时设为 `auto`；也可显式设为 `HTTP/2`。私有 GitHub 不要改用 `http://github.com/...`，也不要关闭 `http.sslVerify`。
 
-默认 `KNOWLEDGE_SSRF_CHECK=on`，因此 `127.0.0.1`、`localhost`、RFC1918 私网和 link-local HTTP(S) 仓库仍会被拒绝。仅在完全可信的内网部署中，可显式设置 `KNOWLEDGE_SSRF_CHECK=off` 后重启 Knowledge Service；该开关不会开放 SSH，也不会为 HTTP URL 提供凭据。
+默认 `KNOWLEDGE_SSRF_CHECK=on`，因此 `127.0.0.1`、`localhost`、RFC1918 私网和 link-local HTTP(S) 仓库仍会被拒绝。仅在完全可信的内网部署中，可显式设置 `KNOWLEDGE_SSRF_CHECK=off` 后重启 Knowledge Service；该开关同时作用于 SSH 的私网地址检查，不会自动配置凭据。
 
 容器需要经宿主机 Nginx/Clash 出站时，可设置 `KNOWLEDGE_GIT_HTTP_PROXY=http://host.docker.internal:<port>`；它通过 command-scoped `git -c http.proxy=...` 只作用于 Git 子进程，不会把 Memory Core 等内部 HTTP 调用送进代理。既有 `KNOWLEDGE_HTTPS_PROXY` 仍可用于 GitHub HTTPS 的 HTTP CONNECT 路径。
 
@@ -150,3 +150,15 @@ KNOWLEDGE_CLICKHOUSE_PASSWORD=              # 仅从环境注入，不写入代�
 
 配置 `LANGFUSE_PUBLIC_KEY` + `LANGFUSE_SECRET_KEY`（及可选 `LANGFUSE_BASE_URL`）即可上报 Wiki LLM 调用。  
 未配置时关闭 Trace，不影响业务。
+
+## 可选：Auto-Sync
+
+默认关闭。设置 `KNOWLEDGE_AUTO_SYNC_ENABLED=true` 后，Knowledge Service 会定时扫描 code-graph，以 FIFO 队列 + worker pool 自动拉取 git 更新并重建索引。
+
+```dotenv
+KNOWLEDGE_AUTO_SYNC_ENABLED=true
+KNOWLEDGE_AUTO_SYNC_SCAN_INTERVAL_MIN=10   # 扫描间隔（分钟），范围 1–60
+KNOWLEDGE_AUTO_SYNC_MAX_CONCURRENT=3       # 最大并发 sync worker 数，范围 1–20
+```
+
+启动后延迟 30 秒执行首次扫描；禁用期间调用 `POST /v3/auto-sync/trigger` 为空操作（返回 `triggered: false`）。

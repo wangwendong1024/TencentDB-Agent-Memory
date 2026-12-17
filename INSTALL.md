@@ -63,6 +63,51 @@ Default ports:
 
 ---
 
+## Optional: MongoDB storage backend (experimental, off by default)
+
+**What it does.** The default storage backend is sqlite (zero extra
+dependencies; data lives on the container volume). MongoDB is an optional
+data plane for L0/L1/profile/skill documents plus native mongot BM25
+search; metadata follows onto the same Mongo instance by default.
+
+**Off by default.** `./start-all.sh` is unchanged; existing sqlite
+deployments need no action. This remains an **experimental** feature and
+is not recommended as the production default.
+
+### Enabling it
+
+```bash
+./start-all-mongo.sh
+```
+
+The interactive flow is identical to `./start-all.sh`. The script writes
+`MEMORY_CORE_STORE_MODE=mongodb` to `.env`, so later `./start-all.sh`
+runs stay on MongoDB and do not silently fall back to sqlite.
+
+If `MONGODB_ENDPOINT` is unset, the script starts a local
+`mongodb-atlas-local` container (mongod + mongot in one image — **not**
+cloud MongoDB Atlas). Data lands on `mongo-local-*` volumes, which
+`./stop-all.sh --purge` also removes. To use an external Mongo cluster
+(cloud Atlas or a self-hosted replica set with mongot), set
+`MONGODB_ENDPOINT` in `.env`.
+
+### Disabling it
+
+Comment out `MEMORY_CORE_STORE_MODE` in `.env` or set it to `sqlite`,
+then run `./start-all.sh`.
+
+> ⚠️ **Switching storage backends does not migrate existing data.**
+> sqlite and MongoDB use separate data directories / instances: sqlite
+> data lives in `MEMORY_CORE_VOLUME`, MongoDB data in `mongo-local-*`
+> (or your external cluster). Data remains on the backend it was written
+> to. This release requires you to back up and migrate manually; a
+> later release will ship an official migration tool. Back up before
+> switching. See
+> [`deploy/global-images/README.md`](./deploy/global-images/README.md)
+> for operator details.
+
+---
+
 ## After deploy: making it useful
 
 Starting the containers is just half the job. To make coding agents
@@ -98,52 +143,129 @@ Open **<http://localhost:8125>** in your browser (Panel UI).
   `normal` business user → copy that user's `user_key` → log out → log
   back in as the new user.
 
-> In short: admin is the "ops account" for managing users; business users
-> are the "app accounts" for managing assets. Even in a single-machine
-> local playground, keeping this split is recommended — don't use the
-> admin key to drive CC.
-> Note: in 2.0.0-beta.1, admin could not own business assets; starting
-> from 2.0.0 stable, admin can directly operate on assets.
+> **Permission model (understand this first, or the later steps won't add up)**:
+> - **admin is the "ops account"**: responsible for organization-level actions —
+>   **creating Teams, creating users, and adding users into Teams**. The
+>   "New Team" and "New User" entries in the panel are **visible only to admin**.
+> - **Business users are the "app accounts"**: they manage assets (Agent / Task /
+>   Skill / Wiki / CodeGraph / memory) **inside the Teams the admin added them to**,
+>   and use their own `user_key` to drive coding agents like Claude Code.
+> - Even in a single-machine local playground, keeping this split is recommended —
+>   don't use the admin key to drive CC.
+> - Note: in 2.0.0-beta.1, admin could not own business assets; starting
+>   from 2.0.0 stable, admin can directly operate on assets.
 
 ~~Knowledge Service Swagger was only available on the separate 8424 port: <http://localhost:8424/docs>.~~
 Memory Hub now serves unified Swagger documentation at <http://localhost:8125/api-docs>, with a selector for the Team Meta API and the Knowledge / CodeGraph API.
 
-### Step 1.5: Admin creates a business user (optional, recommended for ops/business separation)
+### Step 1.5: Admin creates a business user (recommended for ops/business separation)
 
-Panel: top-left "Users" → "New" (or use the API directly):
+> **Important (entry-point convention in the current version)**: the panel has
+> **no standalone "Users" menu**. Creating a business user lives inside a
+> **Team's member management**, so the order is: **admin creates a Team first,
+> then creates the business user inside that Team**. Only admin can do this step.
+
+After logging in as admin:
+
+1. **Create a Team first**: click the **Team switcher in the top-left** (the
+   dropdown in the header showing the current team name) → **"+ New Team"** at
+   the bottom of the panel → enter a name → create. (This entry is admin-only.)
+2. **Open that Team's member management**: left sidebar → **"Members"** →
+   **"Add Member"** in the top-right.
+3. In the dialog, switch the mode to **"Create New User & Add to Team"** → enter a
+   username (letters / digits / underscore only) → click **"Create & Add"**.
+   - To assign an initial key yourself, toggle "Custom User_Key"; otherwise the
+     core generates one automatically.
+4. On success, the dialog shows the new user's `user_key` (`sk-mem-...`)
+   **exactly once** — **copy and save it right away**; the panel won't show the
+   full value again.
+
+> In addition to the panel, this flow can also be completed via the API. Note that it
+> requires **two steps**: `user/create` only creates the user account and does **not**
+> add it to any Team; to "create a user and add them to a team", you must also call
+> `team-member/add`. Both endpoints require **admin / team-admin** privilege —
+> calling them with an ordinary business user's key returns `permission_denied`:
 
 ```bash
 ADMIN_KEY=$(cat ./.admin-key)
+
+# Step 1: create the user (account only, NOT added to any team). Note the returned data.user_id and data.default_user_key
 curl -sS -X POST http://localhost:8420/v3/meta/user/create \
   -H "x-tdai-user-key: $ADMIN_KEY" \
   -H "x-tdai-service-id: default" \
   -H "Content-Type: application/json" \
   -d '{"username":"you"}' | jq
+
+# Step 2: add that user_id to an existing Team (replace TEAM_ID; role is usually member)
+curl -sS -X POST http://localhost:8420/v3/meta/team-member/add \
+  -H "x-tdai-user-key: $ADMIN_KEY" \
+  -H "x-tdai-service-id: default" \
+  -H "Content-Type: application/json" \
+  -d '{"team_id":"<TEAM_ID>","user_id":"<user_id from step 1>","role":"member"}' | jq
 ```
 
-The response body's `data.default_user_key` (`sk-mem-...`) is the login
+> ⚠️ Running only step 1 (`user/create`) **creates a user that belongs to no team** —
+> it can't manage anything in the panel and won't appear in the session picker. You
+> must also run step 2 `team-member/add` to match the panel's "Create New User & Add
+> to Team". `team-member/add` requires the `team_id` Team to already exist, and you
+> cannot add yourself.
+
+The `data.default_user_key` (`sk-mem-...`) returned by step 1 is the login
 key for the new user — **save it now**; the panel won't show the full
 value again after creation.
 
 Then log out of the panel and log back in with this new key — you're now
-a `normal` user and can create Team / Agent / Task under your own name.
-Of course, admin can also operate directly; this is just a recommended separation.
+a `normal` business user, and you can manage assets (Agent / Task / Skill /
+Wiki / memory) **inside the Team the admin already added you to**.
+
+> **Creating a Team in the panel is admin-only.** After logging in, a business user
+> **won't see the "New Team" entry** — this is the panel's permission design, not a
+> bug. When a business user needs a new Team, there are two ways: ① ask an admin to
+> create it in the panel and add you; ② create it yourself via the `team/create` API
+> with your own key (set `owner_user_id` to yourself — you automatically become that
+> Team's admin). See the next step.
 
 ### Step 2: Create Team / Agent / Task in the panel
 
 Every memory entry attaches to a `team / agent / task` triple:
 
-1. **Team**: sidebar → "Team" → New
+1. **Team**: the **Team switcher in the top-left** (the header dropdown showing the
+   current team name) → **"+ New Team"** at the bottom
    - A Team owns everything: memory, skill, knowledge
-2. **Agent**: enter a Team → "Agent" → New
+   - ⚠️ **Only admin can create a Team in the panel**; it's normal that a business
+     user doesn't see this entry — ask an admin to create it and add you
+   - 💡 **Want a business user to self-serve a Team?** There's no panel entry, but you
+     can call the API with **your own key** and set `owner_user_id` to your own user_id —
+     the core creates the Team and **automatically makes you its admin** (no separate
+     add-member step needed):
+
+     ```bash
+     # Call with the business user's OWN user_key created in Step 1.5
+     # "name" is the team name — change it to whatever you want (the example uses repro-own-team)
+     curl -sS -X POST http://localhost:8420/v3/meta/team/create \
+       -H "x-tdai-user-key: <that business user's user_key>" \
+       -H "x-tdai-service-id: default" \
+       -H "Content-Type: application/json" \
+       -d '{"name":"repro-own-team","owner_user_id":"<that business user's user_id>"}' | jq
+     ```
+
+     > `name` is the team's display name and is up to you (avoid duplicates under the
+     > same user, or it returns `409`). `team/create` requires `owner_user_id` in the
+     > body to **equal the user_id of the calling key** (i.e. you can only create Teams
+     > you own), otherwise it returns `permission_denied`. Once created you are the
+     > owner and admin, and can manage assets / run sessions inside this Team right away.
+2. **Agent**: enter a Team → left sidebar **"Agents"** → New
    - Fill a clear `description` + `system prompt` (the agent's role)
    - e.g. `bug-fix engineer`, `frontend reviewer`, `SQL tuner`
-3. **Task** (optional): Team → "Task" → New
+3. **Task** (optional): left sidebar **"Task Board"** → **"New Task"**
    - A Task is the concrete piece of work: "fix login XSS", "ship v1.4"
    - Memories link to Tasks; skipping Task still works but L2/L3 lose the
      Task dimension
+   - To give the first session a "skip Task" shortcut, configure `defaultTaskId`
+     on the proxy (see below)
 
-You'll want **at least 1 Team + 1 Agent** before you start; Task is optional.
+Get **at least 1 Team** ready (admin-created in the panel, or self-served by a
+business user via the API above), **at least 1 Agent** inside it; Task is optional.
 
 ### Step 3: Point Claude Code at the Proxy
 
@@ -189,7 +311,7 @@ tool to walk you through three consecutive picks:
 - Proxy binds this session to that team/agent/task
 - **Every subsequent turn, proxy auto-injects that agent's L2/L3 memory,
   skills, and knowledge into the system prompt**
-- L0 (raw dialogue) is captured into memory-core's SQLite
+- L0 (raw dialogue) is captured into memory-core's sqlite by default; if the experimental MongoDB backend is enabled, it is stored in MongoDB
 - Background workers extract L1 (memory) → L2 (scene) → L3 (persona) as
   thresholds are hit
 
@@ -225,6 +347,13 @@ Make sure the current account has created at least one Team and Agent in
 the panel. If using the admin account, ensure you've created the relevant
 assets; if using a business user, check that you've created Agents under
 the corresponding team.
+
+**Q: I logged in as a business user but there's no "New Team" button?**
+This is the panel's permission design, not a bug: **creating a Team in the panel is
+admin-only**. You have two options: ① ask an admin to log in → top-left Team switcher →
+"+ New Team", then add you under that Team's "Members"; ② create it yourself via the
+`team/create` API (set `owner_user_id` to your own user_id — you become that Team's
+admin; see Step 2). Either way, after you log back in the Team shows up in the picker.
 
 **Q: Panel shows "Panel API 8125 not started"?**
 `docker ps` and check `tdai-memory-hub` is healthy. If not, look at
@@ -513,6 +642,97 @@ when at least one asset injector is on the pipeline.
 > 3. **Some clients may not carry extra headers on tool-call follow-up requests**, causing those turns to skip memory injection and conversation recording.
 >
 > In the next version, the Proxy will support automatic generation and management of conversation IDs, eliminating the need for clients to specify this field manually.
+
+## Optional: Analytics & observability (off by default)
+
+The Panel Analytics page shows memory, skill, Wiki and CodeGraph tool calls,
+along with model usage and session statistics. Proxy writes memory, skill and
+usage telemetry. Knowledge writes and queries its own tool-call telemetry.
+Core queries the tables written by Proxy.
+
+### Step 1: Provision ClickHouse
+
+Reuse an HTTP endpoint reachable from all stack containers, or launch
+ClickHouse on the same Docker network. Run this example from
+`deploy/global-images` using your own password:
+
+```bash
+docker network inspect tdai-memory-stack >/dev/null 2>&1 ||
+  docker network create tdai-memory-stack
+
+docker run -d --name tdai-clickhouse --network tdai-memory-stack \
+  -e CLICKHOUSE_DB=context_proxy \
+  -e CLICKHOUSE_USER=default \
+  -e 'CLICKHOUSE_PASSWORD=replace-with-your-clickhouse-password' \
+  clickhouse/clickhouse-server:latest
+```
+
+### Step 2: Enable analytics in `.env`
+
+For the one-click deployment, add the following to `deploy/global-images/.env`.
+Use a `memory-core` image built with the ClickHouse client for analytics.
+For an external database, use an endpoint the containers can reach.
+
+```bash
+ANALYTICS_CLICKHOUSE_ENABLED=true
+ANALYTICS_CLICKHOUSE_ENDPOINT=http://tdai-clickhouse:8123
+ANALYTICS_CLICKHOUSE_DATABASE=context_proxy
+ANALYTICS_CLICKHOUSE_USERNAME=default
+ANALYTICS_CLICKHOUSE_PASSWORD='replace-with-your-clickhouse-password'
+PANEL_FEATURE_ANALYTICS_ENABLED=true
+```
+
+The launcher generates Proxy's `clickhouse` configuration from these settings.
+Core reads the same endpoint and database through its `ANALYTICS_CLICKHOUSE_*`
+environment variables. Knowledge defaults to the same connection. Add
+`KNOWLEDGE_CLICKHOUSE_ENABLED=false` to disable its telemetry and queries, or
+override its connection with `KNOWLEDGE_CLICKHOUSE_URL`,
+`KNOWLEDGE_CLICKHOUSE_DATABASE`, `KNOWLEDGE_CLICKHOUSE_USER` and
+`KNOWLEDGE_CLICKHOUSE_PASSWORD`. For Knowledge tool calls to appear in the
+Panel, keep Knowledge's writer on the database read by Core and use the
+default `tool_call_logs` table. A separate Knowledge database can be queried
+through the Knowledge analytics API.
+
+For deployments outside `global-images`, configure Proxy's `clickhouse` block,
+Core's `analytics.clickhouse` block (or `ANALYTICS_CLICKHOUSE_*` environment),
+and Knowledge's `KNOWLEDGE_CLICKHOUSE_*` variables. Set
+`PANEL_FEATURE_ANALYTICS_ENABLED=true` in the Panel environment. This is
+independent of Core's `observability.clickhouse` trace export. Proxy and
+Knowledge create their telemetry tables automatically.
+
+### Step 3: Restart and verify
+
+From `deploy/global-images`, run `./start-all.sh` to recreate the stack with the
+new configuration. Then run the probes in Bash:
+
+```bash
+source ./.env
+core_auth=()
+if [[ -n "${MEMORY_CORE_GATEWAY_API_KEY:-}" ]]; then
+  core_auth=(-H "Authorization: Bearer $MEMORY_CORE_GATEWAY_API_KEY")
+fi
+
+curl -fsS "http://localhost:${MEMORY_CORE_PORT:-8420}/v3/analytics/config" \
+  -H 'x-tdai-service-id: default' "${core_auth[@]}" | jq '.data'
+
+curl -fsS "http://localhost:${KNOWLEDGE_PORT:-8424}/v3/analytics/config" \
+  -H 'x-tdai-service-id: default' \
+  -H "Authorization: Bearer $KNOWLEDGE_SERVICE_KEY" | jq '.data'
+```
+
+Sign in to Panel as a system admin. The Analytics menu requires
+`PANEL_FEATURE_ANALYTICS_ENABLED=true` and a Core probe with
+`configured: true` and `reachable: true`. Panel reads its chart data through
+Core, including Knowledge tool calls written to the shared database. The
+Knowledge probe verifies the connection used by its telemetry writer and
+direct analytics API. Chart data appears after tool calls or model requests
+are recorded.
+
+If the Knowledge probe returns 401, check the bearer in `.env`. The launcher
+generates `KNOWLEDGE_SERVICE_KEY` on the first run and passes the same value to
+Panel as `KNOWLEDGE_AUTH_TOKEN`. If either enabled service reports
+`reachable: false`, verify the ClickHouse HTTP endpoint, database and
+credentials from the container network.
 
 ## Stop / cleanup
 

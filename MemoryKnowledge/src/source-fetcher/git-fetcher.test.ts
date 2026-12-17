@@ -159,6 +159,19 @@ describe("github AskPass helper", () => {
     expect(untrusted.stdout).toBe("");
   });
 
+  it("restricts per-repository credentials to the exact HTTPS host", () => {
+    const env = {
+      ...process.env,
+      KNOWLEDGE_PROVIDER_HTTPS_HOST: "repo.example:8443",
+      KNOWLEDGE_PROVIDER_HTTPS_USER: "test-user",
+      KNOWLEDGE_PROVIDER_HTTPS_PASSWORD: "test-only",
+    };
+    for (const url of ["https://repo.example:8443", "http://repo.example:8443", "https://repo.example", "https://github.com"]) {
+      const answer = spawnSync(process.execPath, [helper, "Password for '" + url + "': "], { env, encoding: "utf8" });
+      expect(answer.stdout).toBe(url === "https://repo.example:8443" ? "test-only\n" : "");
+    }
+  });
+
   it("returns generic credentials only for the exact configured HTTP host and port", () => {
     const { tokenFile } = tempFixture();
     const env = {
@@ -194,16 +207,17 @@ describe("github AskPass helper", () => {
 });
 
 describe("GitSourceFetcher validation", () => {
-  it("accepts public HTTP and HTTPS repositories and rejects non-HTTP(S) transports", () => {
+  it("supports HTTP(S) and SSH while rejecting unsupported transports and embedded credentials", () => {
     const fetcher = new GitSourceFetcher({ ssrfCheck: true });
 
     expect(() => fetcher.validate("https://github.com/owner/private-repo.git")).not.toThrow();
     expect(() => fetcher.validate("http://git.example.com/owner/repo.git")).not.toThrow();
-    expect(() => fetcher.validate("git@github.com:owner/repo.git")).toThrow(
-      "only HTTP(S) repositories are supported",
-    );
+    expect(() => fetcher.validate("git@github.com:owner/repo.git")).not.toThrow();
+    expect(() => fetcher.validate("ssh://git@github.com:2222/owner/repo.git")).not.toThrow();
+    expect(() => fetcher.validate("git@127.0.0.1:owner/repo.git")).toThrow("private/loopback");
+    expect(() => fetcher.validate("ssh://git@[::1]/owner/repo.git")).toThrow("private/loopback");
     expect(() => fetcher.validate("ftp://git.example.com/owner/repo.git")).toThrow(
-      "only HTTP(S) repositories are supported",
+      "repo_url must use HTTP(S)",
     );
     expect(() => fetcher.validate("http://user:secret@git.example.com/owner/repo.git")).toThrow(
       "repo_url must not contain embedded credentials",

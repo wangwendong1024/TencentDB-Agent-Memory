@@ -90,7 +90,7 @@ export class LocalStateBackend implements IStateBackend {
   private buffers = new Map<string, string[]>();
   private timers = new Map<string, InternalTimer>();
   private taskQueue: TaskPayload[] = [];
-  private inFlightTasks = new Map<string, TaskPayload>();
+  private inFlightTasks = new Map<string, TaskPayload & { _claimedAt: number }>();
   private heldTasks = new Map<string, TaskPayload>();
   /** Preserve one-time recovery ledger entries written by the migration helper. */
   private appliedRecoveryManifests = new Set<string>();
@@ -606,12 +606,13 @@ export class LocalStateBackend implements IStateBackend {
     }
   }
 
-  private leaseNextTask(): TaskPayload | null {
+  // Preserve the original snapshot/task IDs. Claim metadata is process-only:
+  // after a crash initialize() reconciles all leases from the durable snapshot.
+  private leaseNextTask(ownerId: string): TaskPayload | null {
     const task = this.taskQueue.shift();
     if (!task) return null;
-    const leased = this.durableTask(task);
-    (leased as TaskPayload & { _msgId?: string })._msgId = leased.id;
-    this.inFlightTasks.set(leased.id, leased);
+    const leased = { ...this.durableTask(task), _msgId: task.id, _ownerId: ownerId, _stream: "local" };
+    this.inFlightTasks.set(task.id, { ...leased, _claimedAt: Date.now() });
     return leased;
   }
 
@@ -721,48 +722,55 @@ export class LocalStateBackend implements IStateBackend {
   // ═══ Task Queue ═══
 
   async enqueueTask(task: TaskPayload): Promise<void> {
+    this.enqueueTaskPayload(task);
+  }
+
+  // Replacement and insertion share one synchronous snapshot boundary. A
+  // waiting consumer must not see the replacement before the rename succeeds.
+  private enqueueTaskPayload(task: TaskPayload, replaceId?: string): void {
     if (this.destroyed) throw new Error("LocalStateBackend is destroyed");
     const previousQueue = this.taskQueue.slice();
     const previousHeld = new Map(this.heldTasks);
-    if (this.coalesceBehindRecoveryFence(task)) {
-      try {
-        this.persistSnapshot();
-      } catch (error) {
-        this.taskQueue = previousQueue;
-        this.heldTasks = previousHeld;
-        throw error;
+    const previousInFlight = new Map(this.inFlightTasks);
+    const waiter = this.consumeWaiters[0];
+    let leased: TaskPayload | null = null;
+    try {
+      if (replaceId !== undefined) this.inFlightTasks.delete(replaceId);
+      if (!this.coalesceBehindRecoveryFence(task)
+        && !this.taskQueue.some((queued) => queued.id === task.id)
+        && !this.inFlightTasks.has(task.id) && !this.heldTasks.has(task.id)) {
+        this.taskQueue.push(this.durableTask(task));
+        this.sortTaskQueue();
+        this.enforceQueuedRecoveryFences();
+        if (waiter) leased = this.leaseNextTask(waiter.workerId);
       }
-      return;
-    }
-    if (this.taskQueue.some((queued) => queued.id === task.id)
-      || this.inFlightTasks.has(task.id)
-      || this.heldTasks.has(task.id)) {
-      return;
-    }
-    const idx = this.taskQueue.findIndex(
-      (t) => t.priority > task.priority || (t.priority === task.priority && t.createdAt > task.createdAt),
-    );
-    const durable = this.durableTask(task);
-    if (idx === -1) this.taskQueue.push(durable);
-    else this.taskQueue.splice(idx, 0, durable);
-    this.enforceQueuedRecoveryFences();
-
-    if (this.consumeWaiters.length > 0) {
-      const waiter = this.consumeWaiters.shift()!;
-      clearTimeout(waiter.timer);
-      const leased = this.leaseNextTask();
       this.persistSnapshot();
-      waiter.resolve(leased);
-      return;
+    } catch (error) {
+      this.taskQueue = previousQueue;
+      this.heldTasks = previousHeld;
+      this.inFlightTasks = previousInFlight;
+      throw error;
     }
-    this.persistSnapshot();
+    if (waiter && leased) {
+      this.consumeWaiters.shift();
+      clearTimeout(waiter.timer);
+      waiter.resolve(leased);
+    }
   }
 
   async consumeTask(workerId: string, blockMs?: number): Promise<TaskPayload | null> {
     if (this.taskQueue.length > 0) {
       this.enforceQueuedRecoveryFences();
-      const leased = this.leaseNextTask();
-      this.persistSnapshot();
+      const leased = this.leaseNextTask(workerId);
+      try {
+        this.persistSnapshot();
+      } catch (error) {
+        if (leased) {
+          this.inFlightTasks.delete(leased.id);
+          this.taskQueue.unshift(this.durableTask(leased));
+        }
+        throw error;
+      }
       return leased;
     }
     if (!blockMs || blockMs <= 0) return null;
@@ -780,7 +788,52 @@ export class LocalStateBackend implements IStateBackend {
 
   async ackTask(taskId: string): Promise<void> {
     if (this.destroyed) return;
-    if (this.inFlightTasks.delete(taskId)) this.persistSnapshot();
+    const leased = this.inFlightTasks.get(taskId);
+    if (!leased) return;
+    this.inFlightTasks.delete(taskId);
+    try {
+      this.persistSnapshot();
+    } catch (error) {
+      this.inFlightTasks.set(taskId, leased);
+      throw error;
+    }
+  }
+
+  async refreshTaskClaim(taskId: string, ownerId: string, idleMs = 0): Promise<boolean> {
+    const pending = this.inFlightTasks.get(taskId);
+    if (!pending || pending._ownerId !== ownerId) return false;
+    pending._claimedAt = Date.now() - Math.max(0, idleMs);
+    return true;
+  }
+
+  async ackTaskIfOwned(taskId: string, ownerId: string): Promise<boolean> {
+    if (this.inFlightTasks.get(taskId)?._ownerId !== ownerId) return false;
+    await this.ackTask(taskId);
+    return true;
+  }
+
+  async replacePendingTask(taskId: string, ownerId: string, replacement: TaskPayload): Promise<boolean> {
+    if (this.inFlightTasks.get(taskId)?._ownerId !== ownerId) return false;
+    this.enqueueTaskPayload(replacement, taskId);
+    return true;
+  }
+
+  async claimStaleTasks(workerId: string, minIdleMs: number, count: number): Promise<TaskPayload[]> {
+    const claimed: TaskPayload[] = [];
+    const now = Date.now();
+    for (const pending of this.inFlightTasks.values()) {
+      if (claimed.length >= count) break;
+      if (now - pending._claimedAt < minIdleMs) continue;
+      // Historical replay approval is single-use, even after a lost heartbeat.
+      if (this.isRecoveryL1Task(pending)) {
+        await this.holdTaskAndAck(this.normalizeRecoveryHeldTask(pending), pending.id);
+        continue;
+      }
+      pending._ownerId = workerId;
+      pending._claimedAt = now;
+      claimed.push({ ...this.durableTask(pending), _msgId: pending.id, _stream: "local", _ownerId: workerId });
+    }
+    return claimed;
   }
 
   async getQueueDepth(): Promise<{ high: number; low: number }> {
@@ -796,7 +849,7 @@ export class LocalStateBackend implements IStateBackend {
    * are NOT included (they live in PipelineWorker.runningTasks instead).
    */
   async listQueuedTasks(): Promise<TaskPayload[]> {
-    return this.taskQueue.slice();
+    return this.taskQueue.map((task) => ({ ...task }));
   }
 
   async holdTask(task: TaskPayload): Promise<void> {
@@ -844,6 +897,9 @@ export class LocalStateBackend implements IStateBackend {
     const previousInFlight = new Map(this.inFlightTasks);
     const previousHeld = new Map(this.heldTasks);
     const ackedTask = this.inFlightTasks.get(ackTaskId);
+    if (task._ownerId !== undefined && ackedTask?._ownerId !== task._ownerId) {
+      throw new Error("Cannot hold a task after losing its claim");
+    }
     const recoverySuccessor = this.isRecoveryL1Task(task)
       || (ackedTask !== undefined && this.isRecoveryL1Task(ackedTask));
     if (recoverySuccessor) {
@@ -1143,13 +1199,15 @@ export class LocalStateBackend implements IStateBackend {
       if (enqueued && this.consumeWaiters.length > 0) {
         waiter = this.consumeWaiters.shift()!;
         clearTimeout(waiter.timer);
-        leased = this.leaseNextTask();
+        leased = this.leaseNextTask(waiter.workerId);
       }
       try {
         this.persistSnapshot();
       } catch (err) {
         this.taskQueue = previousQueue;
         this.heldTasks = previousHeld;
+        if (leased) this.inFlightTasks.delete(leased.id);
+        waiter?.resolve(null);
         for (const id of newlyRecordedNotificationIds) this.notifiedConversationIds.delete(id);
         throw err;
       }

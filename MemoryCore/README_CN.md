@@ -57,6 +57,7 @@ MemoryCore 以 Standalone Runtime 形式开源，适合本地开发、单机部�
 - Node.js `>= 22.16.0`
 - npm
 - 一个 OpenAI-compatible LLM API；只读查询可以不触发 LLM，但记忆抽取和归纳需要有效凭证
+- **SQLite FTS5 模块**（BM25 关键词 / 混合召回需要）。官方 Node 二进制不保证包含 FTS5（如 v22.13.1 缺失、v22.23.2 有）。FTS5 缺失时关键词搜索静默返回空，召回降级为仅 embedding——可通过 `GET /health` 的 `stores.ftsAvailable` 查看
 
 ## 快速开始
 
@@ -316,6 +317,7 @@ Gateway 按以下优先级加载配置：
 ## 存储与隔离
 
 - Memory 和 Metadata 使用 SQLite 存储。
+- 重启时保留 SQLite 中的模型组配置。旧版配置表如果缺少 `group_id`，服务会停止初始化并保留原表，请备份并迁移该库后再启动。
 - 文件与大对象保存在本地数据目录。
 - Pipeline State 由当前进程维护。
 - BM25 无需外部 Embedding 服务；需要时可配置 OpenAI-compatible Embedding API。

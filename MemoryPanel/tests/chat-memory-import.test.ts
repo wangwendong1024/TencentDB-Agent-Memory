@@ -46,6 +46,7 @@ describe("chat-memory import", () => {
           api_key: "test-only",
         },
       ]),
+      userIdResolver: { warm: vi.fn() },
       kernelHttp: { postEnvelope },
       metaKernel: { invoke },
       logger: {

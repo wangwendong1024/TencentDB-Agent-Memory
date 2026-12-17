@@ -20,7 +20,7 @@ import { classifyError } from "./error-handler.js";
 import { attachL1Sources } from "./l1-source-navigation.js";
 import type { IMemoryStore, L0InsertResult, L0Record, ProfileSyncRecord } from "../core/store/types.js";
 import type { EmbeddingService } from "../core/store/embedding.js";
-import { createScopedStorageAdapter, type StorageAdapter } from "../core/storage/adapter.js";
+import { createScopedStorageAdapter, scopeProfileStorageView, type StorageAdapter } from "../core/storage/adapter.js";
 import { StoragePaths } from "../core/storage/types.js";
 import type { Logger } from "../core/types.js";
 import type { IStateBackend, TaskPayload } from "../core/state/types.js";
@@ -99,7 +99,7 @@ import {
   type TaskData,
 } from "./v2-schemas.js";
 import { stripSceneNavigation } from "../core/scene/scene-navigation.js";
-import { buildProfileIsolationScope, buildProfileStableId, DEFAULT_PROFILE_SCOPE } from "../core/profile/profile-sync.js";
+import { buildProfileIsolationScope, buildProfileStableId, DEFAULT_PROFILE_SCOPE } from "../core/profile/profile-scope.js";
 
 const TAG = "[tdai-gateway][v2]";
 const V2_PREFIX = "/v2";
@@ -795,8 +795,15 @@ async function handleConversationAdd(body: unknown, auth: V2AuthContext, request
     }
   };
 
+  // Only server-generated IDs can use the ordered Mongo batch path.
+  // Caller-supplied IDs need the immutable per-record retry checks below.
+  const batchInsert = !embedding && messages.every(m => m.id == null)
+    ? store.insertL0Batch?.bind(store) : undefined;
   for (const [index, msg] of messages.entries()) {
-    const id = msg.id ?? `msg-${randomUUID().replace(/-/g, "").slice(0, 12)}`;
+    // Full UUID (hyphens stripped, 32 hex) — do NOT truncate. At ~1e8 messages
+    // a 12-hex (48-bit) id collides ~18 times by the birthday bound, and an
+    // upsert-based write would silently overwrite the colliding message.
+    const id = msg.id ?? `msg-${randomUUID().replace(/-/g, "")}`;
     const ingestRecordedAtMs = ingestBaseMs + index;
     const recordedAtMs = msg.recorded_at
       ? new Date(msg.recorded_at).getTime()
@@ -815,6 +822,11 @@ async function handleConversationAdd(body: unknown, auth: V2AuthContext, request
       recordedAt: new Date(recordedAtMs).toISOString(),
       timestamp: msg.timestamp ? new Date(msg.timestamp).getTime() : recordedAtMs,
     };
+
+    if (batchInsert) {
+      acceptedRecords.push(record);
+      continue;
+    }
 
     let emb: Float32Array | undefined;
     if (embedding) {
@@ -880,6 +892,15 @@ async function handleConversationAdd(body: unknown, auth: V2AuthContext, request
     acceptedIds.push(id);
     acceptedRecords.push(record);
     if (writeResult.status === "inserted") insertedRecords.push(record);
+  }
+
+  if (batchInsert) {
+    const count = await batchInsert(acceptedRecords);
+    if (count !== acceptedRecords.length) {
+      return errorEnvelope(503, "Incomplete L0 batch insert", requestId);
+    }
+    insertedRecords.push(...acceptedRecords);
+    acceptedIds.push(...acceptedRecords.map(record => record.id));
   }
 
   // Standalone-only: mirror L0 to <dataDir>/conversations/<date>.jsonl.
@@ -1040,16 +1061,6 @@ async function handleConversationCount(body: unknown, _auth: V2AuthContext, requ
   };
   const total = await store.countL0(countFilter);
   return successEnvelope<CountData>({ total }, requestId);
-
-  const allRows = await store.queryL0ForL1(session_id ?? "", undefined, 10000);
-  let filtered = session_id ? allRows.filter((r) => r.session_key === session_id || r.session_id === session_id) : allRows;
-  if (iso?.teamId) filtered = filtered.filter((r) => r.team_id === iso.teamId);
-  if (iso?.userId) filtered = filtered.filter((r) => r.user_id === iso.userId);
-  if (iso?.agentId) filtered = filtered.filter((r) => r.agent_id === iso.agentId);
-  if (iso?.taskId) filtered = filtered.filter((r) => r.task_id === iso.taskId);
-  if (time_start) { const ms = new Date(time_start).getTime(); filtered = filtered.filter((r) => r.timestamp >= ms); }
-  if (time_end) { const ms = new Date(time_end).getTime(); filtered = filtered.filter((r) => r.timestamp <= ms); }
-  return successEnvelope<CountData>({ total: filtered.length }, requestId);
 }
 
 async function handleConversationSearch(body: unknown, auth: V2AuthContext, requestId: string, deps: V2RouterDeps): Promise<ApiResponseEnvelope> {
@@ -1690,7 +1701,13 @@ function scopedProfileStorage(storage: StorageAdapter, isolation?: RequestIsolat
   // have requestIsolation attached. Keep that legacy path at root; real HTTP
   // requests always resolve to either explicit ids or the `default` bucket.
   if (!isolation) return storage;
-  return createScopedStorageAdapter(storage, buildIsolationStoragePrefix(isolation));
+  // rowfs 后端（type === "rowfs"）在 scopeProfileStorageView 内改走隔离重绑定，
+  // 不再套 profiles/{scope}/ 键前缀（D12 ③：键里不含 scope，前缀会让行视图全部 404）。
+  return scopeProfileStorageView(storage, buildIsolationStoragePrefix(isolation), {
+    teamId: isolation.teamId,
+    userId: isolation.userId,
+    agentId: isolation.agentId,
+  });
 }
 
 function md5Hex(text: string): string {

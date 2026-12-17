@@ -13,9 +13,9 @@
  */
 
 import type { ConversationMessage } from "../conversation/l0-recorder.js";
-import { formatExtractionPrompt, getExtractMemoriesSystemPrompt, type MemoryPromptMode } from "../prompts/l1-extraction.js";
+import { applyL1Template, formatExtractionPrompt, getExtractMemoriesSystemPrompt, type MemoryPromptMode } from "../prompts/l1-extraction.js";
 import { batchDedup } from "./l1-dedup.js";
-import { writeMemory, generateMemoryId } from "./l1-writer.js";
+import { writeMemory, generateMemoryId, resolveMemoryEventTime } from "./l1-writer.js";
 import type { ExtractedMemory, MemoryRecord, MemoryType, DedupDecision } from "./l1-writer.js";
 import { CleanContextRunner } from "../../utils/clean-context-runner.js";
 import { sanitizeJsonForParse, shouldExtractL1 } from "../../utils/sanitize.js";
@@ -29,7 +29,7 @@ import type { LLMRunner, Logger, TraceContext } from "../types.js";
 import { buildTraceParams } from "../types.js";
 import { StorageAdapter } from "../storage/adapter.js";
 import type { ResolvedMemoryPrompt } from "../memory-prompt/types.js";
-import { composeMemorySystemPrompt } from "../memory-prompt/composer.js";
+import { composeMemorySystemPrompt, resolveTemplateContext } from "../memory-prompt/composer.js";
 import { LocalStorageBackend } from "../storage/local-backend.js";
 import {
   buildGenerationLogIdentity,
@@ -191,12 +191,21 @@ export async function extractL1Memories(params: {
     ? qualifiedMessages.slice(Math.max(0, bgEndIdx - maxBgMessages), bgEndIdx)
     : [];
 
-  logger?.debug?.(`${TAG} Extracting from ${newMessages.length} new messages (+ ${backgroundMessages.length} background) [${qualifiedMessages.length} qualified from ${messages.length} input]`);
+  logger?.info(
+    `${TAG} extract start: sessionKey=${sessionKey} new=${newMessages.length} background=${backgroundMessages.length} qualified=${qualifiedMessages.length} input=${messages.length}`,
+  );
 
   // Step 1: LLM extraction (scene segmentation + memory extraction)
+  //
+  // When we end up with 0 memories at any downstream branch we tag one of the
+  // reasons defined by `L1EmptyReason` and let the `allExtracted.length === 0`
+  // block below emit a single, greppable `l1-empty reason=<label>` line. This
+  // is the ops handle we always wished we had — a silent 0-count run should
+  // never happen again.
   let scenes: SceneSegment[];
+  let earlyEmptyReason: L1EmptyReason | undefined;
   try {
-    scenes = await callLlmExtraction({
+    const outcome = await callLlmExtraction({
       newMessages,
       backgroundMessages,
       previousSceneName: options.previousSceneName,
@@ -208,10 +217,16 @@ export async function extractL1Memories(params: {
       timeoutMs: options.llmTimeoutMs,
       traceContext: { teamId, userId, agentId, sessionId },
       llmRunner: options.llmRunner,
+      instanceId: metricInstanceId,
     });
+    scenes = outcome.scenes;
+    earlyEmptyReason = outcome.emptyReason;
     logger?.debug?.(`${TAG} LLM detected ${scenes.length} scene(s)`);
   } catch (err) {
-    logger?.error(`${TAG} LLM extraction failed: ${err instanceof Error ? err.message : String(err)}`);
+    logger?.error(`【P1】${TAG} LLM extraction failed: ${err instanceof Error ? err.message : String(err)}`);
+    logger?.warn?.(
+      `【P1】${TAG} l1-empty reason=llm_error sessionKey=${sessionKey} msg=${err instanceof Error ? err.message.slice(0, 200) : String(err).slice(0, 200)}`,
+    );
     // Extraction failure is retryable pipeline failure, not a valid empty
     // result. Preserve the original error so the runner cannot advance its L0
     // cursor and PipelineWorker can apply its existing retry/held semantics.
@@ -225,6 +240,11 @@ export async function extractL1Memories(params: {
   const sceneNames: string[] = [];
   const allowedSourceMessageIds = new Set(newMessages.map((message) => message.id));
   const qualityRejectCounts = new Map<string, number>();
+  // 消息 ID → 对话发生时间。仅用本轮的新消息（背景消息已在之前的批次产出过记忆）。
+  const messageTime = new Map<string, number>();
+  for (const m of newMessages) {
+    if (m.id && typeof m.timestamp === "number") messageTime.set(m.id, m.timestamp);
+  }
 
   for (const scene of scenes) {
     sceneNames.push(scene.scene_name);
@@ -244,6 +264,7 @@ export async function extractL1Memories(params: {
         );
         continue;
       }
+      if (memType === null) continue; // The quality gate already counted invalid types.
       const evidenceDecision = options.candidateValidator?.({
         content: mem.content,
         type: memType,
@@ -259,13 +280,15 @@ export async function extractL1Memories(params: {
         );
         continue;
       }
+      const sourceIds = Array.isArray(mem.source_message_ids) ? mem.source_message_ids : [];
       allExtracted.push({
         content: mem.content,
         type: memType,
         priority: typeof mem.priority === "number" ? mem.priority : 50,
-        source_message_ids: Array.isArray(mem.source_message_ids) ? mem.source_message_ids : [],
+        source_message_ids: sourceIds,
         metadata: mem.metadata ?? {},
         scene_name: scene.scene_name,
+        event_time: resolveMemoryEventTime(sourceIds, scene.message_ids, messageTime),
       });
     }
   }
@@ -280,6 +303,21 @@ export async function extractL1Memories(params: {
   logger?.debug?.(`${TAG} Total extracted memories: ${allExtracted.length} across ${scenes.length} scene(s)`);
 
   if (allExtracted.length === 0) {
+    // ── Diagnostic warn line: one greppable reason so ops can see WHY ──
+    // Emitted only on the 0-count path (never on success), so log volume stays
+    // low. Reason values are the closed set of `L1EmptyReason` — matches the
+    // observability contract callers can build dashboards / alerts on.
+    //
+    // Priority when both are present:
+    //   - `earlyEmptyReason` from parseExtractionResult (parse-side signal)
+    //   - `normalized_all_dropped` fallback: parse succeeded with scenes, but
+    //     the type-normalization loop above rejected every entry.
+    const finalReason: L1EmptyReason | "normalized_all_dropped" =
+      earlyEmptyReason ?? (scenes.length > 0 ? "normalized_all_dropped" : "empty_scenes");
+    logger?.warn?.(
+      `${TAG} l1-empty reason=${finalReason} sessionKey=${sessionKey} scenes=${scenes.length} inputMsgs=${messages.length}`,
+    );
+
     // ── 评测指标：L1 提取率（提取为空的情况） ──
     if (metricInstanceId) {
       try {
@@ -382,7 +420,7 @@ export async function extractL1Memories(params: {
       });
 
     } catch (err) {
-      logger?.warn?.(`${TAG} Batch dedup failed, storing all as new: ${err instanceof Error ? err.message : String(err)}`);
+      logger?.warn?.(`【P1】${TAG} Batch dedup failed, storing all as new: ${err instanceof Error ? err.message : String(err)}`);
       storedRecords = await storeAllDirectly(memoriesWithIds, baseDir, sessionKey, sessionId, taskId, teamId, userId, agentId, logger, options.vectorStore, options.embeddingService, storage);
     }
   } else {
@@ -418,7 +456,7 @@ export async function extractL1Memories(params: {
     logger,
     writeLog: () => generationLogStore.write(generationLog, generationIdentity.key),
     writeRefs: options.vectorStore?.upsertMemoryGenerationRefs && storedRecords.length > 0
-      ? () => options.vectorStore!.upsertMemoryGenerationRefs!(storedRecords.map((record) => ({
+      ? async () => options.vectorStore!.upsertMemoryGenerationRefs!(storedRecords.map((record) => ({
           generation_ref_id: buildMemoryGenerationRefId("l1", record.id),
           layer: "l1" as const,
           memory_id: record.id,
@@ -428,7 +466,9 @@ export async function extractL1Memories(params: {
       : undefined,
   });
 
-  logger?.info(`${TAG} Extraction complete: extracted=${extracted.length}, stored=${storedRecords.length}`);
+  logger?.info(
+    `${TAG} extract complete: sessionKey=${sessionKey} extracted=${extracted.length} stored=${storedRecords.length} dur_ms=${Date.now() - l1StartMs}`,
+  );
 
   // ── l1_extraction metric ──
   if (metricInstanceId && logger) {
@@ -512,10 +552,17 @@ async function callLlmExtraction(params: {
   llmRunner?: LLMRunner;
   /** langfuse 上报身份四元组（team/user/agent/session）。 */
   traceContext?: TraceContext;
-}): Promise<SceneSegment[]> {
-  const { newMessages, backgroundMessages, previousSceneName, config, logger, model, promptMode = "chat", memoryPrompt, timeoutMs, llmRunner, traceContext } = params;
+  /** 实例 ID，用于 runner 日志前缀与 telemetry 元数据。 */
+  instanceId?: string;
+}): Promise<ParseExtractionOutcome> {
+  const { newMessages, backgroundMessages, previousSceneName, config, logger, model, promptMode = "chat", memoryPrompt, timeoutMs, llmRunner, traceContext, instanceId } = params;
 
-  const systemPrompt = composeMemorySystemPrompt(getExtractMemoriesSystemPrompt(promptMode), memoryPrompt);
+  const baseSystemPrompt = getExtractMemoriesSystemPrompt(promptMode);
+  const templateCtx = resolveTemplateContext(memoryPrompt);
+  const systemPrompt = composeMemorySystemPrompt(
+    templateCtx ? applyL1Template(baseSystemPrompt, templateCtx, promptMode) : baseSystemPrompt,
+    memoryPrompt,
+  );
   const userPrompt = formatExtractionPrompt({
     newMessages,
     backgroundMessages,
@@ -539,6 +586,7 @@ async function callLlmExtraction(params: {
       prompt: userPrompt,
       systemPrompt,
       taskId: "l1-extraction",
+      instanceId,
       ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       ...traceParams,
     });
@@ -564,13 +612,64 @@ async function callLlmExtraction(params: {
 }
 
 /**
+ * Coarse classification for a "why did we get zero memories" diagnostic line.
+ * Emitted by `extractL1Memories` when the final memory count is 0, so ops can
+ * distinguish "LLM returned garbage" from "LLM legitimately said nothing".
+ */
+export type L1EmptyReason =
+  | "llm_error"      // LLM call raised (thrown by callLlmExtraction)
+  | "no_json"        // /\[[\s\S]*\]/ did not match in raw content
+  | "parse_fail"     // JSON.parse threw on the extracted substring
+  | "not_array"      // parse succeeded but result is not an array
+  | "empty_scenes";  // parse succeeded, array had 0 scenes OR all scenes had 0 memories
+
+interface ParseExtractionOutcome {
+  scenes: SceneSegment[];
+  /** Populated iff we ended with 0 memories across all scenes. */
+  emptyReason?: L1EmptyReason;
+}
+
+/**
  * Parse the LLM's JSON response into SceneSegment array.
  * Expected format: [{scene_name, message_ids, memories: [...]}]
+ *
+ * Diagnostics contract:
+ *   - Debug-level [l1-debug] lines dump raw content on NO_JSON / PARSE_FAIL
+ *     (unchanged from prior behavior).
+ *   - The returned `emptyReason` is the CANONICAL machine-readable label —
+ *     `extractL1Memories` uses it to emit a single-line `l1-empty` warn when
+ *     the final count is 0. See L1EmptyReason for the closed set.
  */
-function parseExtractionResult(raw: string, logger?: Logger): SceneSegment[] {
+function parseExtractionResult(raw: string, logger?: Logger): ParseExtractionOutcome {
   try {
+    // ── Strip inline reasoning wrappers (A₂-style thinking models) ───────
+    // A₁ models (minimax-m2.7 / deepseek-v4-pro / o1 / o3 / Claude thinking)
+    // put reasoning in a separate `reasoning_content` field, so `content`
+    // itself is nothing but pure JSON — the strip below is a no-op.
+    //
+    // A₂ models (minimax-m3 / ep-2cocgw76 / GLM-4-thinking / qwq-32b / some
+    // vLLM-hosted DeepSeek-R1) inline reasoning as `<think>…</think>` inside
+    // the main `content`. Their think prose frequently contains stray `[`
+    // (message-id dumps, priority tags, and sometimes a full JSON template
+    // pre-written for "structure preview"), which fatally derails the greedy
+    // `/\[[\s\S]*\]/` array-match below by anchoring it inside the think
+    // section. So we peel `<think>` blocks BEFORE the array-match fires.
+    //
+    // Safeguards:
+    //   • non-greedy `*?` + explicit `</think>` requirement — a truncated
+    //     (max_tokens cap) think tag falls through as-is instead of eating
+    //     the rest of the response.
+    //   • `g` flag — rare multi-segment thinking is fully stripped.
+    // See docs/design/2026-09-03-l1-thinking-models-compatibility.md.
+    //
+    // NOTE: strip result goes to a new local (`stripped`) — we preserve the
+    // original `raw` so the NO_JSON / PARSE_FAIL dumps below still show
+    // exactly what came off the wire. If a future A₂ variant emits a shape
+    // this regex misses, ops need the pristine raw to diagnose it.
+    const stripped = raw.replace(/<think>[\s\S]*?<\/think>\s*/g, "");
+
     // Strip markdown code block wrappers if present
-    let cleaned = raw.trim();
+    let cleaned = stripped.trim();
     if (cleaned.startsWith("```")) {
       cleaned = cleaned.replace(/^```(?:json)?\s*\n?/, "").replace(/\n?```\s*$/, "");
     }
@@ -578,13 +677,14 @@ function parseExtractionResult(raw: string, logger?: Logger): SceneSegment[] {
     // Try to extract JSON array
     const arrayMatch = cleaned.match(/\[[\s\S]*\]/);
     if (!arrayMatch) {
-      logger?.warn?.(`${TAG} No JSON array found in extraction response`);
-      // [l1-debug] NO_JSON — dump the full raw so we can see what the LLM actually said
+      logger?.warn?.(`【P1】${TAG} No JSON array found in extraction response`);
+      // [l1-debug] NO_JSON — dump the full ORIGINAL raw (not the stripped
+      // version), otherwise a broken <think> variant would leave no trace.
       const rawPreview = raw.slice(0, 2048);
       logger?.warn?.(
-        `${TAG} [l1-debug] NO_JSON taskId=l1-extraction, rawLen=${raw.length}, cleanedLen=${cleaned.length}, rawFull=${JSON.stringify(rawPreview)}${raw.length > 2048 ? `…(+${raw.length - 2048})` : ""}`,
+        `【P1】${TAG} [l1-debug] NO_JSON taskId=l1-extraction, rawLen=${raw.length}, strippedLen=${stripped.length}, cleanedLen=${cleaned.length}, rawFull=${JSON.stringify(rawPreview)}${raw.length > 2048 ? `…(+${raw.length - 2048})` : ""}`,
       );
-      return [];
+      return { scenes: [], emptyReason: "no_json" };
     }
 
     // Sanitize control characters inside JSON string literals that LLM may produce.
@@ -603,8 +703,8 @@ function parseExtractionResult(raw: string, logger?: Logger): SceneSegment[] {
     }
 
     if (!Array.isArray(parsed)) {
-      logger?.warn?.(`${TAG} Extraction response is not an array`);
-      return [];
+      logger?.warn?.(`【P1】${TAG} Extraction response is not an array`);
+      return { scenes: [], emptyReason: "not_array" };
     }
 
     const scenes: SceneSegment[] = [];
@@ -629,14 +729,17 @@ function parseExtractionResult(raw: string, logger?: Logger): SceneSegment[] {
       });
     }
 
-    return scenes;
+    const totalMemories = scenes.reduce((acc, sc) => acc + sc.memories.length, 0);
+    return {
+      scenes,
+      emptyReason: totalMemories === 0 ? "empty_scenes" : undefined,
+    };
   } catch (err) {
-    logger?.warn?.(`${TAG} Failed to parse extraction result: ${err instanceof Error ? err.message : String(err)}`);
-    const rawPreview = raw.slice(0, 2048);
+    logger?.warn?.(`【P1】${TAG} Failed to parse extraction result: ${err instanceof Error ? err.message : String(err)}`);
     logger?.warn?.(
-      `${TAG} [l1-debug] PARSE_FAIL rawLen=${raw.length}, rawFull=${JSON.stringify(rawPreview)}${raw.length > 2048 ? `…(+${raw.length - 2048})` : ""}`,
+      `【P1】${TAG} [l1-debug] PARSE_FAIL rawLen=${raw.length}, rawFull=${JSON.stringify(raw)}`,
     );
-    return [];
+    return { scenes: [], emptyReason: "parse_fail" };
   }
 }
 
@@ -709,7 +812,7 @@ async function applyDecisions(params: {
       }
     } catch (err) {
       logger?.warn?.(
-        `${TAG} Write failed for memory "${memoryWithId.content.slice(0, 50)}...": ${err instanceof Error ? err.message : String(err)}`,
+        `【P1】${TAG} Write failed for memory "${memoryWithId.content.slice(0, 50)}...": ${err instanceof Error ? err.message : String(err)}`,
       );
     }
   }
@@ -762,7 +865,7 @@ async function storeAllDirectly(
       }
     } catch (err) {
       logger?.warn?.(
-        `${TAG} Write failed for memory "${memoryWithId.content.slice(0, 50)}...": ${err instanceof Error ? err.message : String(err)}`,
+        `【P1】${TAG} Write failed for memory "${memoryWithId.content.slice(0, 50)}...": ${err instanceof Error ? err.message : String(err)}`,
       );
     }
   }

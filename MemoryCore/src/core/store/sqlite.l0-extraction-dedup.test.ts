@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { VectorStore } from "./sqlite.js";
+import { VectorStore } from "./sqlite/memory-store.js";
 import type { L0Record } from "./types.js";
 
 const cleanupPaths: string[] = [];

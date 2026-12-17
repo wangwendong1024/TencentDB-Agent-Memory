@@ -59,6 +59,45 @@ cd TencentDB-Agent-Memory/deploy/global-images
 
 ---
 
+## 可选能力：MongoDB 存储后端（试验特性，默认关闭）
+
+**做什么用。** 默认存储后端是 sqlite（零依赖，数据落容器卷）。MongoDB
+作为可选数据面，提供 L0/L1/profile/skill 文档存储与 mongot 原生 BM25
+检索；元数据默认跟随落入同一个 Mongo 实例。
+
+**默认关闭。** `./start-all.sh` 行为不变，现有 sqlite 部署无需改动。
+本能力仍为**试验特性**，不建议作为生产默认后端。
+
+### 开启方式
+
+```bash
+./start-all-mongo.sh
+```
+
+交互流程与 `./start-all.sh` 完全一致。脚本会将
+`MEMORY_CORE_STORE_MODE=mongodb` 写入 `.env`，此后再执行 `./start-all.sh`
+也会保持 MongoDB 后端，不会静默回退到 sqlite。
+
+未配置 `MONGODB_ENDPOINT` 时，脚本在本机拉起 `mongodb-atlas-local`
+容器（mongod + mongot 一体，**不是**云上的 MongoDB Atlas）。数据卷为
+`mongo-local-*`，`./stop-all.sh --purge` 会一并清理。
+若要对接外部 Mongo（云 Atlas 或自建、且带 mongot 的副本集），在 `.env`
+中设置 `MONGODB_ENDPOINT` 即可。
+
+### 关闭方式
+
+将 `.env` 中的 `MEMORY_CORE_STORE_MODE` 注释掉或改为 `sqlite`，再执行
+`./start-all.sh`。
+
+> ⚠️ **切换存储后端不会迁移已有数据。** sqlite 与 MongoDB 使用相互独立的
+> 数据目录 / 实例：sqlite 数据在 `MEMORY_CORE_VOLUME`，MongoDB 数据在
+> `mongo-local-*`（或你配置的外部实例）。切换后原数据仍留在原后端。
+> 当前版本需自行备份并手工迁移；后续版本将提供官方迁移工具。
+> 切换前请确认数据已备份。更多细节见
+> [`deploy/global-images/README.md`](./deploy/global-images/README.md)。
+
+---
+
 ## 部署完成后：把它跑起来
 
 服务起来只是第一步。要让 coding agent 用上团队记忆，
@@ -88,47 +127,86 @@ cd TencentDB-Agent-Memory/deploy/global-images
 - admin 登录后可以直接使用 Wiki、CodeGraph、Skill 等资产管理功能，创建 Team / Agent / Task 等业务资产
 - 如果希望隔离运维与业务（推荐），可创建 `normal` 业务用户 → 复制新用户的 `user_key` → 退出 admin 换新用户登录
 
-> 换句话说：admin 是"运维口"用来管人，业务用户是"应用口"用来管资产。
-> 单机本地体验也推荐遵循这个分层，不要用 admin key 直接跑 CC。
-> 注：2.0.0-beta.1 中 admin 不能拥有业务资产；2.0.0 正式版起 admin 也可以直接操作资产。
+> **权限模型（先理解这一点，后面步骤才不会走错）**：
+> - **admin 是"运维口"**：负责**创建 Team、创建用户、把用户拉进 Team** 这类组织管理操作。
+>   面板上「新建团队」「新建用户」的入口**只有 admin 能看到**。
+> - **业务用户是"应用口"**：在**被 admin 加入的 Team 内**管理资产（Agent / Task / Skill /
+>   Wiki / CodeGraph / 记忆），并用自己的 `user_key` 去跑 Claude Code 等 coding agent。
+> - 单机本地体验也推荐遵循这个分层，不要用 admin key 直接跑 CC。
+> - 注：2.0.0-beta.1 中 admin 不能拥有业务资产；2.0.0 正式版起 admin 也可以直接操作资产。
 
 ~~Knowledge Service Swagger 只能从 8424 端口单独访问：<http://localhost:8424/docs>。~~
 统一 Swagger 文档现在由 Memory Hub 提供：<http://localhost:8125/api-docs>，右上角可切换 Team Meta API 与 Knowledge / CodeGraph API。
 
-### 第 1.5 步：admin 建业务用户（可选，推荐隔离运维与业务）
+### 第 1.5 步：admin 建业务用户（推荐隔离运维与业务）
 
-面板左上角「用户管理」（或用 admin 直接调 API）新建一个用户：
+> **重要（当前版本的入口约定）**：面板上**没有独立的「用户管理」菜单**。创建业务用户
+> 的入口挂在**某个 Team 的成员管理**里，因此顺序是**先由 admin 建好一个 Team，再在这个
+> Team 里创建业务用户**。这一步只能由 admin 完成。
+
+用 admin 登录面板后：
+
+1. **先建一个 Team**：点击**左上角的 Team 切换器**（顶栏那个显示当前团队名的下拉）→
+   面板底部「**+ 新建团队**」→ 填团队名 → 创建。（此入口仅 admin 可见。）
+2. **进入该 Team 的成员管理**：左侧「**成员管理**」→ 右上角「**添加成员**」。
+3. 在弹窗里把「方式」切到「**新建用户并加入团队**」→ 填用户名（仅英文字母 / 数字 /
+   下划线）→ 点「**新建并添加**」。
+   - 需要指定初始 key 时，可打开「自定义 User_Key」开关；否则由内核自动生成。
+4. 创建成功后弹窗会**一次性**显示该用户的 `user_key`（`sk-mem-...`），
+   **务必当场复制保存**——面板之后不会再展示完整值。
+
+> 除面板操作外，上述流程也可通过 API 完成。请注意这需要**两个步骤**：`user/create` 仅
+> 创建用户账号，**不会**将其加入任何 Team；如需实现"新建用户并加入团队"，还须再调用
+> `team-member/add`。两个接口均需要 **admin / 团队 admin** 权限，使用普通业务用户的 key 调用将返回 `permission_denied`：
 
 ```bash
-# API 方式，更明确（面板里等价操作在「用户」→「新建」）
 ADMIN_KEY=$(cat ./.admin-key)
+
+# 第 1 步：创建用户（仅建账号，不加入任何团队）。记下返回的 data.user_id 与 data.default_user_key
 curl -sS -X POST http://localhost:8420/v3/meta/user/create \
   -H "x-tdai-user-key: $ADMIN_KEY" \
   -H "x-tdai-service-id: default" \
   -H "Content-Type: application/json" \
   -d '{"username":"you"}' | jq
+
+# 第 2 步：把上一步的 user_id 加入某个已存在的 Team（TEAM_ID 换成目标团队，role 一般填 member）
+curl -sS -X POST http://localhost:8420/v3/meta/team-member/add \
+  -H "x-tdai-user-key: $ADMIN_KEY" \
+  -H "x-tdai-service-id: default" \
+  -H "Content-Type: application/json" \
+  -d '{"team_id":"<TEAM_ID>","user_id":"<上一步返回的 user_id>","role":"member"}' | jq
 ```
 
-返回体里 `data.default_user_key`（`sk-mem-...`）就是新用户的登录 key，
+> ⚠️ 只跑第 1 步（`user/create`）**只会建出一个不属于任何团队的用户**——它无法在面板里
+> 被自己管理，也进不了会话表单。务必接着跑第 2 步 `team-member/add` 才等于面板的
+> 「新建用户并加入团队」。`team-member/add` 要求 `team_id` 对应的 Team 已存在，且不能把
+> 自己 add 进去。
+
+第 1 步返回体里的 `data.default_user_key`（`sk-mem-...`）就是新用户的登录 key，
 **保存好**（面板无处再看到全值，只有创建时返回一次）。
 
-之后**面板退出登录**，用这把新 key 重新登录 —— 你现在是 `normal` 用户，
-可以在自己名下建 Team / Agent / Task 了。当然，admin 也可以直接操作，这里只是推荐隔离。
+之后**面板退出登录**，用这把新 key 重新登录 —— 你现在是 `normal` 业务用户，
+可以在 **admin 已经把你加入的 Team 内**管理 Agent / Task / Skill / Wiki / 记忆等资产了。
+
+> **面板上建 Team 只对 admin 开放。** 业务用户登录后**看不到「新建团队」入口**，这是
+> 面板的权限设计（不是 bug）。业务用户需要新 Team 时有两条路：① 让 admin 在面板里建好
+> 并把你加入；② 用自己的 key 调 `team/create` API 自助建（把 `owner_user_id` 填成自己，
+> 建成后自动成为该 Team admin）—— 详见下一步。
 
 ### 第 2 步：在面板里建 Team / Agent / Task
 
 Coding agent 用记忆必须落到具体 `team / agent / task` 三元组上：
 
-1. **Team**（团队）：面板左侧「团队」→ 新建
+1. **Team**（团队）：顶栏 TeamSwitcher → 新建（入口名称以当前 Panel 为准，旧版为左侧「团队」）
    - 一个 Team 是一组资产的归属容器（memory、skill、knowledge 都归 Team）
-2. **Agent**（智能体）：进入 Team → 「Agent」→ 新建
+2. **Agent**（智能体）：进入 Team → 「Agents 管理」→ 新建
    - 给它填一段清晰的 `description` + `system prompt`（就是这个 agent 的角色说明）
    - 例：`bug-fix 工程师`、`前端评审 agent`、`SQL 优化师`
-3. **Task**（任务，可选）：Team → 「任务」→ 新建
+3. **Task**（任务，可选）：Team → 「任务看板」→ 新建
    - Task 是**这一次工作的抓手**，比如「修复登录页 XSS」「上线 v1.4 灰度」
-   - 记忆会关联到 Task；不建 Task 也能用，但 L2/L3 会缺 Task 维度
+   - 记忆会关联到 Task；不建 Task 也能用，但交互式 session-init 在 Team 为 0 Task 且未配置 `sessionInit.defaultTaskId` 时会进入 bypass，需要「本次不关联任务」入口时按后文配置 `defaultTaskId`
 
-先建**至少 1 个 Team + 1 个 Agent**，可选建 Task。
+先准备好**至少 1 个 Team**（admin 面板建、或业务用户用上面的 API 自助建），Team 内建**至少 1 个 Agent**，可选建 Task。
 
 ### 第 3 步：把 Claude Code 指向 Proxy
 
@@ -173,7 +251,7 @@ claude --model <PROXY_UPSTREAM_MODEL 里配的上游模型>
 - proxy 记住这次会话的 team/agent/task 绑定
 - **后续每一轮请求，proxy 会自动把这个 agent 的 L2/L3 记忆、skill、
   knowledge 注入到 system prompt**
-- L0（原始对话）会自动落到 memory-core 的 SQLite 里
+- L0（原始对话）默认落到 memory-core 的 sqlite；若启用了 MongoDB 试验后端，则落到 MongoDB
 - 满足触发条件时后台跑 L1（抽 memory）→ L2（scene）→ L3（persona）
 
 只有**新 CC 会话**才会弹表单；同一次 `claude` 进程内的多轮不会再问。
@@ -204,6 +282,12 @@ curl -s http://localhost:8420/health | jq .services.pipelineWorker
 
 **Q: 表单选择项里空空的，或者只有别人的 team？**
 请确认当前使用的账号已在面板中创建过 Team 和 Agent。如果用的是 admin 账号，确保已创建了相关资产；如果用的是业务用户账号，检查是否已在对应 team 下建过 Agent。
+
+**Q: 用业务用户登录后，找不到「新建团队」按钮？**
+这是面板的权限设计，不是 bug：**面板上建 Team 只对 admin 开放**。你有两种办法：
+① 让 admin 登录 → 左上角 Team 切换器 →「+ 新建团队」建好，再到该 Team 的「成员管理」把你加入；
+② 自己用 `team/create` API 建（`owner_user_id` 填自己的 user_id，建成后你就是该 Team 的 admin，
+见第 2 步的说明）。两种方式建好后，重新登录就能在会话表单里看到这个 Team。
 
 
 **Q: 面板显示"Panel API 8125 未启动"？**
@@ -430,6 +514,86 @@ pipeline 时才有意义。
 > 3. **部分客户端的 tool call 后续请求可能不携带 extra headers**，导致那些轮次跳过记忆注入和对话回流。
 >
 > 我们将在下一个版本中优化 conversation ID 的使用体验。
+
+## 可选能力：数据分析与可观测性（默认关闭）
+
+Panel 的「数据分析」页展示记忆、Skill、Wiki 和 CodeGraph 的工具调用、模型用量及会话统计。
+Proxy 写入记忆、Skill 和模型用量埋点。Knowledge 写入并查询自己的工具调用埋点。
+Core 查询 Proxy 写入的表。
+
+### 第 1 步：准备 ClickHouse
+
+可以复用各容器能够访问的 HTTP 端点，也可以在同一 Docker 网络启动 ClickHouse。
+在 `deploy/global-images` 下运行以下示例，并替换密码：
+
+```bash
+docker network inspect tdai-memory-stack >/dev/null 2>&1 ||
+  docker network create tdai-memory-stack
+
+docker run -d --name tdai-clickhouse --network tdai-memory-stack \
+  -e CLICKHOUSE_DB=context_proxy \
+  -e CLICKHOUSE_USER=default \
+  -e 'CLICKHOUSE_PASSWORD=replace-with-your-clickhouse-password' \
+  clickhouse/clickhouse-server:latest
+```
+
+### 第 2 步：在 `.env` 中启用数据分析
+
+一键部署时，将以下配置加入 `deploy/global-images/.env`。请使用包含数据分析
+ClickHouse 客户端的 `memory-core` 镜像。使用外部数据库时，填写容器可访问的端点。
+
+```bash
+ANALYTICS_CLICKHOUSE_ENABLED=true
+ANALYTICS_CLICKHOUSE_ENDPOINT=http://tdai-clickhouse:8123
+ANALYTICS_CLICKHOUSE_DATABASE=context_proxy
+ANALYTICS_CLICKHOUSE_USERNAME=default
+ANALYTICS_CLICKHOUSE_PASSWORD='replace-with-your-clickhouse-password'
+PANEL_FEATURE_ANALYTICS_ENABLED=true
+```
+
+启动脚本使用这些参数生成 Proxy 的 `clickhouse` 配置，同时通过
+`ANALYTICS_CLICKHOUSE_*` 环境变量让 Core 查询同一端点和数据库。Knowledge
+默认复用该连接。可设置 `KNOWLEDGE_CLICKHOUSE_ENABLED=false` 关闭 Knowledge
+的埋点和查询，或通过 `KNOWLEDGE_CLICKHOUSE_URL`、`KNOWLEDGE_CLICKHOUSE_DATABASE`、
+`KNOWLEDGE_CLICKHOUSE_USER` 和 `KNOWLEDGE_CLICKHOUSE_PASSWORD` 覆盖连接信息。
+要在 Panel 看到 Knowledge 工具调用，Knowledge 须写入 Core 查询的同一数据库，并使用
+默认的 `tool_call_logs` 表。使用独立数据库时，可通过 Knowledge 的分析 API 查询。
+
+如使用自定义部署，分别配置 Proxy 的 `clickhouse`、Core 的 `analytics.clickhouse`
+（或 `ANALYTICS_CLICKHOUSE_*` 环境变量）和 Knowledge 的 `KNOWLEDGE_CLICKHOUSE_*`，
+并在 Panel 环境设置 `PANEL_FEATURE_ANALYTICS_ENABLED=true`。这套配置独立于 Core 的
+`observability.clickhouse` trace 导出。Proxy 和 Knowledge 会自动创建埋点表。
+
+### 第 3 步：重启并验证
+
+在 `deploy/global-images` 下执行 `./start-all.sh`，用新配置重建容器。
+然后在 Bash 中运行以下探针：
+
+```bash
+source ./.env
+core_auth=()
+if [[ -n "${MEMORY_CORE_GATEWAY_API_KEY:-}" ]]; then
+  core_auth=(-H "Authorization: Bearer $MEMORY_CORE_GATEWAY_API_KEY")
+fi
+
+curl -fsS "http://localhost:${MEMORY_CORE_PORT:-8420}/v3/analytics/config" \
+  -H 'x-tdai-service-id: default' "${core_auth[@]}" | jq '.data'
+
+curl -fsS "http://localhost:${KNOWLEDGE_PORT:-8424}/v3/analytics/config" \
+  -H 'x-tdai-service-id: default' \
+  -H "Authorization: Bearer $KNOWLEDGE_SERVICE_KEY" | jq '.data'
+```
+
+以系统管理员身份登录 Panel。「数据分析」入口要求
+`PANEL_FEATURE_ANALYTICS_ENABLED=true`，且 Core 探针返回
+`configured: true` 和 `reachable: true`。Panel 通过 Core 读取图表数据，包括写入
+共享数据库的 Knowledge 工具调用。Knowledge 探针用于检查其埋点写入和分析 API 使用
+的连接。记录工具调用或模型请求后，相应数据才会出现在图表中。
+
+如果 Knowledge 探针返回 401，请核对 `.env` 中的 Bearer 密钥。启动脚本首次运行时
+会生成 `KNOWLEDGE_SERVICE_KEY`，并将相同的值作为 `KNOWLEDGE_AUTH_TOKEN` 传给 Panel。
+如果已启用的服务返回 `reachable: false`，请从容器网络检查 ClickHouse 的 HTTP 端点、
+数据库和凭据。
 
 ## 停止 / 清理
 

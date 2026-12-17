@@ -26,6 +26,15 @@ const KNOWN_ERROR_CODES: ReadonlySet<string> = new Set([
   'MISSING_FILES', 'TOO_MANY_FILES', 'FILE_TOO_LARGE', 'TOTAL_TOO_LARGE',
   'MISSING_CODE_GRAPH_ID', 'CODE_GRAPH_NOT_FOUND', 'KNOWLEDGE_NOT_FOUND',
   'INVALID_ARGUMENT', 'VALIDATION_ERROR', 'RATE_LIMITED', 'INTERNAL_ERROR',
+  // 用自持 user_key 首次登录时建号失败。必须显式登记：否则会落到下面的正则兜底，
+  // 被 unauthorized: invalid_user_key 模式误配成"key 无效"，与真实原因（建号失败）
+  // 完全不符，严重误导排查。
+  'USER_CREATE_FAILED',
+  // skill 数据面：(team, owner_agent, name) 撞唯一索引 → 42201，message 形如
+  // `SKILL_NAME_DUPLICATE: name 'x' already exists for agent in team`。
+  // 导入链路现在会先探测同名并走"替换"，这里是任何漏网路径（并发导入、探测失败、
+  // 其它调用方）的兜底，避免把英文裸文案直接甩到界面上。
+  'SKILL_NAME_DUPLICATE',
 ]);
 
 /**

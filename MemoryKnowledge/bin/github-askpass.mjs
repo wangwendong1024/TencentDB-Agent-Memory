@@ -14,6 +14,19 @@ try {
   process.exit(1);
 }
 
+// A provider credential must never fall back to a deployment-wide token.
+if (process.env.KNOWLEDGE_PROVIDER_HTTPS_HOST) {
+  if (parsedUrl.protocol !== "https:" || parsedUrl.host !== process.env.KNOWLEDGE_PROVIDER_HTTPS_HOST) {
+    process.exit(1);
+  }
+  const value = prompt.startsWith("Username for ") ? process.env.KNOWLEDGE_PROVIDER_HTTPS_USER
+    : prompt.startsWith("Password for ") ? process.env.KNOWLEDGE_PROVIDER_HTTPS_PASSWORD
+    : undefined;
+  if (!value) process.exit(1);
+  process.stdout.write(value + "\n");
+  process.exit(0);
+}
+
 const genericHost = process.env.KNOWLEDGE_GIT_HTTP_AUTH_HOST?.trim().toLowerCase();
 let username;
 let tokenFile;

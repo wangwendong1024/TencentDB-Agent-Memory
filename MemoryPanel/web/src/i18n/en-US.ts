@@ -25,13 +25,15 @@ export const enUS = {
   'menu.desc.team_agents': 'Agent / scope / fixed assets',
   'menu.desc.api_keys': 'Manage your API keys for external clients',
 
+  // ===== TabBar =====
+  'tabbar.close': 'Close {{name}}',
+
   // ===== GlobalHeader =====
   'header.guide': 'Guide',
   'header.sync': 'Live Sync',
   'header.sync.title': 'Real-time sync is connected',
   'header.settings': 'Settings',
   'header.profile': 'My Profile',
-  'header.replayGuide': 'Replay Guide',
   'header.logout': 'Log Out',
   'header.profile.caption': 'My Profile',
   'header.profile.username': 'Username',
@@ -81,6 +83,34 @@ export const enUS = {
   'login.hint.userKey':
     "Use the user_key assigned by your admin. If you don't have one, contact your team admin.",
   'login.submit': 'Log In',
+  // No standalone method-picker page: each login surface embeds one link that jumps
+  // straight to the other method. From the user_key page it's "Log in with X";
+  // inside the iOA flow it's "Switch to ..." (leaving the current flow).
+  'login.useWoa': 'Log in with iOA',
+  'login.switchUserKey': 'Switch to user_key login',
+  'login.woa.pendingTitle': 'Create login account',
+  'login.woa.pendingIdentity': 'WOA authenticated: {{name}}. Your Memory account will be created on first login.',
+  'login.woa.usernameLabel': 'Username',
+  'login.woa.usernamePlaceholder': 'Letters, numbers, underscores and hyphens only',
+  'login.woa.usernameHint': 'Your account name in Memory, defaults to your WOA login name.',
+  'login.woa.invalidUsername': 'Username may contain only letters, numbers, underscores, and hyphens.',
+  'login.woa.createAccount': 'Create account and sign in',
+  'login.woa.userKeyLabel': 'user_key',
+  'login.woa.userKeyPlaceholder': 'Enter your user_key',
+  'login.woa.userKeyHint': 'If this key already exists, it will be bound to that existing account (your memories and teams are preserved); otherwise a new account is created with this key.',
+  'login.woa.userKeyRequired': 'Please enter a user_key.',
+  'login.woa.previewNext': 'Next',
+  'login.woa.keyExistsHint': 'This user_key already belongs to account "{{name}}". Confirming will bind to it and keep all existing data.',
+  'login.woa.keyMissingHint': 'This user_key does not exist yet. Confirming will create a new account with it.',
+  'login.woa.confirmBind': 'Confirm binding this account',
+  'login.woa.confirmCreate': 'Confirm creating account',
+  'login.woa.keyReadyTitle': 'Account created',
+  'login.woa.keyReadyHint': 'Here is your user_key, used to connect the proxy from CodeBuddy / ClaudeCode clients.',
+  'login.woa.yourUserKey': 'Your user_key',
+  'login.woa.copyKey': 'Copy',
+  'login.woa.copied': 'Copied',
+  'login.woa.keyReadyWarn': 'Save it now: an auto-generated key is shown only once and cannot be retrieved later.',
+  'login.woa.savedEnter': 'I have saved it, enter',
   'login.submitting': 'Logging in…',
   'login.error.loadInstances':
     'Failed to load memory instance list. Please refresh and retry.{{detail}}',
@@ -114,6 +144,8 @@ export const enUS = {
   // ===== Common =====
   'common.cancel': 'Cancel',
   'common.confirm': 'Confirm',
+  'common.selectAll': 'Select all',
+  'common.deselectAll': 'Deselect all',
   'common.delete': 'Delete',
   'common.create': 'Create',
   'common.save': 'Save',
@@ -177,6 +209,52 @@ export const enUS = {
   'task.sessionAgents.tooltip':
     'Agents observed starting sessions on the proxy side · agent_id={{id}}',
   'task.description': 'Description',
+  'task.sourceLink': 'View in {{source}}',
+
+
+  // ===== Task external source (Import Task) =====
+  'task.import': 'Import Task',
+  'task.importFrom': 'Import from {{source}}',
+  'task.source': 'Source',
+  'task.source.tapd': 'TAPD',
+  'taskImport.caption': 'Import Task',
+  'taskImport.captionFrom': 'Import Task from {{source}}',
+  'taskImport.authHint': 'Authorize access to {{provider}}. The token is never stored in your browser.',
+  'taskImport.connect': 'Connect',
+  'taskImport.refresh': 'Refresh',
+  'taskImport.workspace': 'Project:',
+  'taskImport.selectWorkspace': 'Select a project',
+  'taskImport.next': 'Next',
+  'taskImport.searchPlaceholder': 'Search by title',
+  'taskImport.search': 'Search',
+  'taskImport.filter': 'Filter',
+  'taskImport.total': '{{count}} items',
+  'taskImport.type': 'Type:',
+  'taskImport.title': 'Title:',
+  'taskImport.status': 'Status',
+  'taskImport.updated': 'Updated',
+  'taskImport.import': 'Import {{count}}',
+  'taskImport.overLimit': 'At most {{max}} items per batch. Please deselect some.',
+  'taskImport.result': 'Imported {{created}}, failed {{failed}}.',
+  'taskImport.notConnected': 'Not connected to the source system. Please authorize first.',
+  'taskImport.tokenPlaceholder': 'Enter your token',
+  // Same wording/behavior as the iWiki / Gongfeng source registration dialog:
+  // the link target comes from deployment config and is hidden when unconfigured.
+  'taskImport.tokenDoc': 'How to get a token?',
+  'taskImport.allWorkspaces': 'All projects',
+  'taskImport.needWorkspace': 'Please select a project first (required by TAPD)',
+  'taskImport.tokenInvalid.empty': 'Please enter a token',
+  'taskImport.tokenInvalid.placeholder': 'Placeholder text detected. Enter the full token (do not copy the ellipsis).',
+  'taskImport.tokenInvalid.tooShort': 'Token too short. Please check if it was copied completely.',
+  'taskImport.noWorkspaces': 'Token accepted, but no accessible projects found for this account. Please verify the token has TAPD project permissions.',
+  'taskImport.allTypes': 'All types',
+  'taskImport.titlePlaceholder': 'Title keyword',
+  'taskImport.ownerPlaceholder': 'Enter assignee account',
+  'taskImport.owner': 'Assignee:',
+  'taskImport.onlyTodo': 'My todos',
+  'taskImport.onlyTodoHint': 'Todo API does not support title/assignee filters',
+  'taskImport.submit': 'Submit',
+  'taskImport.selected': '{{count}} selected',
   'task.descriptionPlaceholder': 'Include background, goals, acceptance criteria…',
   'task.footer': 'Created: {{created}} · Updated: {{updated}}',
   'task.noPermissionEdit': 'You are not a member of this team. Cannot modify this task.',
@@ -187,6 +265,11 @@ export const enUS = {
   'task.agents.tooltip': 'Active agents:\n{{agents}}',
   'task.peopleCount': '{{count}} people',
   'task.agentCount': '{{count}} Agents',
+  // ===== Task cards =====
+  'task.noDesc': 'No description',
+  'task.createdAt': 'Created {{time}}',
+  'task.source.manual': 'Manual',
+  'task.source.other': 'Other',
 
   // ===== TaskCreateDialog =====
   'taskCreate.caption': 'New Task',
@@ -207,6 +290,18 @@ export const enUS = {
     'Admin accounts are currently for organization management only (creating teams, adding members). Please use a regular member account for resource management.',
 
   // ===== Wiki =====
+  // 设计 2026-09-21：合并后的单一导入入口（替代原「添加」+「Ingest」）
+  'wiki.detail.import': 'Import Docs',
+  'wiki.import.caption': 'Import Docs',
+  'wiki.import.uploadAndIngest': 'Upload and ingest',
+  'wiki.import.importAndIngest': 'Import and ingest',
+  'wiki.import.reingest': 'Re-run ingest',
+  'wiki.import.selectedPages': '{{count}} pages selected',
+  'wiki.detail.mdName': 'File name (e.g. note.md)',
+  'wiki.detail.mdContent': 'Markdown content',
+  'wiki.detail.mdNameRequired': 'Please enter a file name (e.g. note.md)',
+  'wiki.detail.mdContentRequired': 'Please enter Markdown content',
+  'common.remove': 'Remove',
   'wiki.title': 'Wiki Knowledge Base',
   'wiki.breadcrumb': 'Wiki',
   'wiki.scope.all': 'All',
@@ -270,13 +365,15 @@ export const enUS = {
   'wiki.detail.addDoc.hint': 'Choose a method to import documents',
   'wiki.detail.addDoc.file': 'Upload Files',
   'wiki.detail.addDoc.markdown': 'Markdown',
-  'wiki.detail.dropzone': 'Drag or click to select Markdown files (multi-select supported)',
+  'wiki.detail.addDoc.external': 'External source (iWiki, ...)',
+  'wiki.detail.dropzone': 'Drag or click to select files (multi-select; .md/.txt/.docx/.xlsx/.pptx/.pdf supported)',
   'wiki.detail.upload.footer': '{{count}} files pending upload',
+  'wiki.detail.upload.fileTooLarge': '{{filename}} exceeds the size limit ({{maxMB}} MB). Upload cancelled.',
   'wiki.detail.upload.submitting': 'Uploading…',
   'wiki.detail.upload.confirm': 'Confirm Upload',
   'wiki.detail.md.add': '+ Add Entry',
   'wiki.detail.md.pending': '{{count}} pending upload',
-  'wiki.detail.ignored': 'Ignored {{count}} non-Markdown files (only .md/.txt/.markdown supported)',
+  'wiki.detail.ignored': 'Ignored {{count}} unsupported files (supported: .md/.markdown/.txt/.html/.htm/.csv/.docx/.xlsx/.pptx/.pdf/.odt/.ods/.odp/.odg/.rtf/.epub)',
   'wiki.detail.overwrite.title': 'Detected {{count}} files with the same name',
   'wiki.detail.overwrite.desc': 'Continuing will overwrite existing content: {{files}}',
   'wiki.detail.overwrite.ok': 'Overwrite & Upload',
@@ -412,17 +509,72 @@ export const enUS = {
   'code.register.caption': 'Register Repository',
   'code.register.gitUrl': 'Git URL',
   'code.register.gitUrlExtra':
-    'Public HTTP(S) repositories are supported; administrators can also configure read-only credentials for a trusted private Git host. Registration automatically clones and indexes the repository; HTTPS is recommended for production.',
+    'Public HTTP(S) and SSH repositories are supported; administrators can also configure read-only credentials for a trusted private Git host. Registration automatically clones and indexes the repository; HTTPS is recommended for production.',
+  // Git URL placeholder switches by source (SSH source shows git@ form).
   'code.register.gitUrlPlaceholder': 'https://gitlab.example.com/namespace/repo.git',
+  'code.register.gitUrlPlaceholderSsh': 'git@github.com:namespace/repo.git or ssh://git@host:2222/namespace/repo.git',
   'code.register.branch': 'Branch',
-  'code.register.sshWarning':
-    'SSH format repository URLs are not supported in this version. Please use HTTP(S) format (e.g. https://gitlab.example.com/namespace/repo.git).',
+  'code.register.sshHint':
+    'Detected an SSH repository. Clicking Register will first generate an SSH public key for you; add it to your git platform before continuing.',
   'code.register.urlError':
-    'Please enter a valid HTTP(S) Git repository URL ending with .git (e.g. https://gitlab.example.com/namespace/repo.git). No spaces allowed.',
+    'Please enter a valid Git repository URL (HTTP(S) or SSH) ending with .git. No spaces allowed.',
   'code.register.invalidUrl':
-    'Please enter a valid HTTP(S) Git repository URL ending with .git (e.g. https://gitlab.example.com/namespace/repo.git). No spaces allowed.',
+    'Please enter a valid Git repository URL: HTTP(S) like https://gitlab.example.com/namespace/repo.git, or SSH like git@github.com:namespace/repo.git / ssh://git@host:2222/namespace/repo.git.',
   'code.register.submitting': 'Registering…',
   'code.register.submit': 'Register',
+  'code.register.source': 'Source',
+  'code.register.sourceExtra':
+    'For private repos, pick a source and provide an access token. Leave as Public for open repos.',
+  'code.register.sourceSshExtra': 'SSH repos need no token; they are cloned with the SSH key of your account.',
+  'code.register.sourcePublic': 'Public (no token)',
+  // Source display names keyed by source id; backend display_name (if any) takes precedence.
+  'code.source.gongfeng': 'Tencent Gongfeng',
+  'code.source.ssh': 'SSH',
+  // SSH public key (step 1 of the two-step registration)
+  'code.sshKey.caption': 'Configure SSH public key',
+  'code.sshKey.publicKey': 'SSH public key',
+  'code.sshKey.copy': 'Copy',
+  'code.sshKey.guideTitle': 'Complete the following steps:',
+  'code.sshKey.guideStep1': 'Copy the public key above;',
+  'code.sshKey.guideStep2': 'Add it on the SSH Keys settings page of your git platform;',
+  'code.sshKey.guideStep3': 'Once added, click "Configured, continue" at the bottom right.',
+  'code.sshKey.guideNote': 'Only one key is generated per account; later SSH repos reuse it — no need to configure again.',
+  'code.sshKey.continue': 'Configured, continue',
+  'code.register.token': 'Access token',
+  // Credential fields, keyed by form_field.name
+  'code.credField.secret.label': 'Access token',
+  'code.credField.secret.placeholder': 'Paste your Personal Access Token',
+  'code.credField.username.label': 'Username',
+  'code.credField.username.placeholder': 'Repository account name',
+  // wiki external sources (iWiki etc.)
+  'wiki.source.iwiki': 'iWiki',
+  'wiki.register.source': 'Source',
+  'wiki.register.sourcePublic': 'Local upload',
+  'wiki.register.sourceUrl': 'Source URL',
+  'wiki.register.sourceUrlPlaceholder': 'Paste a space or doc link (…/spaces/xxx or …/p/xxx)',
+  'wiki.register.sourceUrlExtra': 'A space URL imports the whole space; a doc URL imports that page only.',
+  'wiki.register.fetch': 'Fetch document list',
+  'wiki.register.fetching': 'Fetching…',
+  'wiki.register.saveAndFetch': 'Save token and fetch',
+  'wiki.register.credHint': 'The token is stored per wiki, so you only need to enter it once. Documents can only be fetched after saving.',
+  'wiki.register.crawlMode': 'Traversal mode',
+  'wiki.register.crawlMode.tree': 'Traverse sub-documents',
+  'wiki.register.crawlMode.links': 'Traverse text hyperlinks',
+  'wiki.register.crawlHint.tree': 'Expand the directory structure level by level; complete coverage, slower for large spaces.',
+  'wiki.register.crawlHint.links': 'Discover documents from hyperlinks in page content; fixed at 1 level (only pages directly linked from the entry page).',
+  'wiki.register.selectPages': 'Select documents to import',
+  'wiki.register.selectedCount': '{{count}} / {{total}} selected',
+  'wiki.register.dirCount': '{{count}} docs',
+  'wiki.register.emptyTree': 'No importable documents under this URL',
+  'wiki.register.import': 'Confirm import',
+  'wiki.register.importing': 'Importing…',
+  'wiki.register.imported': 'Imported {{n}} documents',
+  'wiki.importResult.title': 'External Wiki import results',
+  'wiki.importResult.summary': 'Imported: {{imported}} · Failed: {{failed}} · Directories skipped: {{skipped}}',
+  'wiki.register.dirHint': 'Directory (not importable alone)',
+  'code.register.tokenPlaceholder': 'Paste your Personal Access Token',
+  'code.register.tokenDoc': 'How to get a token?',
+  'code.register.tokenRequired': 'Access token is required when a source is selected',
   'code.confirm.delete': 'Are you sure you want to delete repo "{{name}} ({{branch}}"?',
   'code.confirm.unbind': 'Unbind this code graph?',
   'code.confirm.unbind.desc': 'This will remove the code graph binding from the current agent.',
@@ -462,7 +614,7 @@ export const enUS = {
   'skills.import.tooltip.noAgent': 'No agent in the current team. Please create an agent first.',
   'skills.export': 'Export Skill',
   'skills.export.tooltip.empty': 'Please select a skill first',
-  'skills.export.partial': 'Some files failed to export: {warnings}',
+  'skills.export.partial': 'Some files failed to export: {{warnings}}',
   'skills.export.timeout': 'Export timed out, please try again later',
   'skills.tag.private': 'Private',
   'skills.tag.shared': 'Shared',
@@ -535,6 +687,7 @@ export const enUS = {
   'skills.detail.versionColTime': 'Updated at',
   'skills.detail.versionColActions': 'Actions',
   'skills.detail.versionCaption': 'v{{version}} · SKILL.md',
+  'skills.versionTag.title': 'Current version: v{{version}}',
   'skills.ownerTag.title': 'owner user: {{name}} ({{id}})',
   'skills.ownerTag.you': ' (you)',
   'skills.agentTag.title': 'owner agent: {{name}} ({{id}})',
@@ -547,7 +700,7 @@ export const enUS = {
   // ===== ImportSkillDialog =====
   'importSkill.caption': 'Import Skill',
   'importSkill.hint':
-    'Upload a SKILL.md directory, or paste a conversation to let the system auto-extract a skill.',
+    'Upload a SKILL.md directory, one or more skill .zip archives, or paste a conversation to let the system auto-extract a skill.',
   'importSkill.agent': 'Owning Agent (required)',
   'importSkill.agent.extra':
     'The skill will be a fixed asset of this agent — it is only loaded when a task is linked to this agent.',
@@ -555,6 +708,7 @@ export const enUS = {
   'importSkill.agent.noAgent':
     'No agent in the current team. Please create at least one agent in Team Management first.',
   'importSkill.mode.directory': 'Directory Import',
+  'importSkill.mode.zip': 'Zip Import',
   'importSkill.mode.session': 'Conversation Import',
   'importSkill.directory.label':
     'Select a local directory (should contain SKILL.md and an optional files/ subdirectory)',
@@ -565,6 +719,45 @@ export const enUS = {
   'importSkill.directory.resources': 'Resource files: {{count}}',
   'importSkill.directory.warning':
     'SKILL.md not found in the directory. Ensure at least one SKILL.md exists in the root or <skill-name>/ subdirectory.',
+  'importSkill.zip.label': 'Select zip archives (.zip, multiple allowed; one archive = one Skill)',
+  'importSkill.zip.multiHint':
+    'Multiple .zip files can be selected at once. The layout inside each archive must match directory import: SKILL.md at the archive root or under <skill-name>/, with all other files imported as resources. One archive maps to exactly one Skill; archives containing multiple SKILL.md files are skipped.',
+  'importSkill.zip.dropHint': 'Drag .zip archives here, or click the button below (multiple allowed)',
+  'importSkill.zip.selectFile': 'Select Archives',
+  'importSkill.zip.clear': 'Clear',
+  'importSkill.zip.picked': '{{count}} archives selected',
+  'importSkill.zip.parsing': 'Parsing…',
+  'importSkill.zip.ready': '{{count}} resource files, structure validated',
+  'importSkill.zip.invalid': 'Structure validation failed',
+  'importSkill.zip.submit': 'Import {{count}} Skills',
+  'importSkill.zip.done': 'Done',
+  'importSkill.zip.summary':
+    'Finished: {{ok}} created / {{replaced}} replaced / {{skipped}} skipped / {{failed}} failed',
+  'importSkill.zip.result.ok': '{{count}} resource files',
+  'importSkill.zip.result.replaced': 'Replaced v{{from}} → v{{to}} · {{count}} resource files',
+  'importSkill.zip.result.replacedUnchanged': 'No changes, still v{{version}}',
+  'importSkill.zip.result.skipped': 'Skipped: {{reason}}',
+  'importSkill.zip.result.failed': 'Import failed: {{reason}}',
+  'importSkill.zip.error.notZip': 'Not a valid .zip archive',
+  'importSkill.zip.error.empty': 'The archive contains no files',
+  'importSkill.zip.error.noSkillMd':
+    'SKILL.md not found in the archive (must be at the root or under <skill-name>/)',
+  'importSkill.zip.error.noFrontmatter':
+    'SKILL.md is missing YAML frontmatter (the file must start with a name/description block wrapped in ---)',
+  'importSkill.zip.error.noDescription': 'SKILL.md frontmatter is missing the required "description" field',
+  'importSkill.zip.error.invalidName':
+    'Invalid SKILL.md name "{{name}}" (lowercase letters, digits and hyphens only, must start with a letter or digit, max 64 chars)',
+  'importSkill.zip.error.bodyTooLong': 'SKILL.md body exceeds the {{size}}-character limit',
+  'importSkill.zip.error.multiSkill':
+    'The archive contains multiple SKILL.md files. One archive can only hold one Skill — please split it and retry.',
+  'importSkill.zip.error.unsafePath': 'Illegal path in archive (absolute or containing ".."): {{path}}',
+  'importSkill.zip.error.tooLarge': 'Archive exceeds the {{size}} limit',
+  'importSkill.zip.error.totalTooLarge':
+    'Uncompressed size exceeds the {{size}} limit (bounded by the API request body size). Please trim resources and repack.',
+  'importSkill.zip.error.tooManyEntries': 'Archive contains more than {{count}} files',
+  'importSkill.zip.error.noReady': 'No archive passed structure validation. Please check that SKILL.md exists.',
+  'importSkill.zip.error.duplicateInBatch':
+    'Multiple packages in this batch resolve to the same skill "{{name}}". Only the first one is imported; the rest are skipped.',
   'importSkill.session.hintPrefix':
     'Paste a conversation with this agent. The system will automatically extract reusable skills. The conversation JSON must contain a ',
   'importSkill.session.hintSuffix': ' array.',
@@ -582,6 +775,8 @@ export const enUS = {
   'importSkill.error.tooManyMessages':
     'Too many messages ({{count}}). The API supports up to 500 messages. Please trim and retry.',
   'importSkill.error.noMainFile': 'Please select a directory containing SKILL.md.',
+  'importSkill.error.payloadTooLarge':
+    'Content too large (~{{actual}}), exceeding the {{size}} per-import limit. Please reduce resource sizes and retry.',
   'importSkill.error.noName':
     'Cannot infer skill name from SKILL.md or directory structure. Please check the frontmatter or directory layout.',
   'importSkill.result.session':
@@ -589,6 +784,25 @@ export const enUS = {
   'importSkill.result.session.accepted':
     'Submitted successfully. Extraction task accepted. Results expected in 1-3 minutes. Please refresh the skill list later.',
   'importSkill.result.directory': 'Import succeeded: {{name}} ({{count}} resource files)',
+  // Same-name replacement (shared by directory / zip import)
+  'importSkill.replace.confirm':
+    'A skill named "{{name}}" already exists. Continuing will replace its content and resource files',
+  'importSkill.replace.desc':
+    'Owning Agent: {{agent}}; version v{{from}} → v{{to}}; resource files {{oldCount}} → {{newCount}}. The skill_id and its permissions/bindings stay unchanged, and the previous version is still available in version history. No new version is created when both content and resources are unchanged.',
+  'importSkill.replace.okText': 'Replace',
+  'importSkill.replace.cancelText': 'Cancel',
+  'importSkill.replace.raceConfirm':
+    'The same-name skill was just updated; continuing will overwrite the latest version',
+  'importSkill.replace.raceDesc':
+    '"{{name}}" is now at v{{version}}. Continuing will write v{{to}} (resources {{oldCount}} → {{newCount}}). Cancel and re-import to inspect the differences if you do not want to overwrite the latest version.',
+  'importSkill.replace.cancelled': 'Replace cancelled (the same-name skill had been updated)',
+  'importSkill.replace.zipConfirm':
+    'This import will replace {{count}} same-name skill(s): {{names}}',
+  'importSkill.replace.zipResourceDelta': 'resources {{oldCount}} → {{newCount}}',
+  'importSkill.result.replaced':
+    'Replaced "{{name}}" (v{{from}} → v{{to}}, {{count}} resource files)',
+  'importSkill.result.replacedUnchanged':
+    'Content and resources are unchanged, "{{name}}" stays at v{{version}}',
   'importSkill.sample.user': 'Our PostgreSQL 14 primary database froze again today…',
   'importSkill.sample.assistant': 'Let me SSH to the primary node and check the slow query log…',
   'importSkill.sample.toolCall': 'Call bash to run: tail -100 /var/log/postgresql/slow.log',
@@ -672,6 +886,7 @@ export const enUS = {
   'memory.detail.teamPool': 'Team Memory Pool',
   'memory.detail.uploadedBy': 'Uploaded: {{user}}',
   'memory.detail.updated': 'Updated: {{time}}',
+  'memory.detail.refresh': 'Refresh',
   'memory.detail.noL0': 'This memory block has no L0 conversation history.',
   'memory.detail.noL0InRange':
     'No L0 conversation history in the current time range. Try adjusting the time filter in the top-right corner.',
@@ -1129,10 +1344,26 @@ export const enUS = {
     'A Wiki ingestion is already in progress. Please wait for it to complete before starting another.',
   'wiki.ingest.stateRecovery': 'State recovered: {{stage}}{{pageHint}}',
   'wiki.ingest.currentPage': ', {{count}} pages so far',
+  // Auto-check paused (#1917: polling must be bounded). Wording deliberately says
+  // "auto-check stopped", not "completed"/"failed" — the backend may still be working.
+  'wiki.ingest.pollPaused.timeout':
+    'Auto-check stopped after {{minutes}} minutes. Ingestion may still be running in the background — click "Check again" to refresh the status.',
+  'wiki.ingest.pollPaused.network':
+    'Auto-check stopped after repeated failures to read the ingest status. Check your network, then click "Check again".',
+  'wiki.detail.recheck': 'Check again',
   'wiki.notify.readRawFailed': 'Failed to read raw document',
+  'wiki.notify.rawNotFound': 'Raw document does not exist or has been deleted',
   'wiki.notify.uploadCancelled': 'Failed to fetch existing documents. Upload cancelled.',
   'wiki.error.selectTeam': 'Please select a team first',
   'wiki.detail.md.placeholder': '# Title',
+  // Raw document preview failure reasons (codes from the KS converter layer)
+  'wiki.rawPreview.unsupported': 'Preview is not supported for this file type',
+  'wiki.rawPreview.mismatch': 'File content does not match its extension and cannot be parsed',
+  'wiki.rawPreview.encrypted': 'Document is encrypted and requires a password to parse',
+  'wiki.rawPreview.scannedPdf': 'Scanned PDF has no extractable text (OCR is disabled)',
+  'wiki.rawPreview.notReady': 'Document parser is not ready, please contact the administrator',
+  'wiki.rawPreview.timeout': 'Document parsing timed out, the file may be too large',
+  'wiki.rawPreview.failed': 'Document parsing failed, preview unavailable',
 
   // ===== skill-api =====
   'skillApi.error.unauthorized': 'Unauthorized - Your session has expired or user key is missing',
@@ -1215,9 +1446,12 @@ export const enUS = {
 
   // ===== API error messages (error-message.ts) =====
   'error.UNAUTHORIZED': 'Your session has expired. Please log in again.',
-  'error.INVALID_USER_KEY': 'Your API key is invalid or expired. Please log in again.',
+  'error.INVALID_USER_KEY': 'This user_key is invalid. Please copy the correct key from https://tencent.sso.codebuddy.cn/profile/keys.',
   'error.MISSING_USER_KEY': 'Missing API key. Please log in again.',
   'error.MISSING_INSTANCE_ID': 'Missing instance information. Please reselect an instance and try again.',
+  'error.WOA_LOGIN_EXPIRED': 'The WOA login confirmation expired. Please start WOA login again.',
+  'error.WOA_LOGIN_PENDING_REQUIRED': 'The WOA login confirmation is missing. Please start WOA login again.',
+  'error.WOA_PROVISION_NOT_CONFIGURED': 'The server is missing the administrator key required to create a user. Contact an administrator.',
   'error.INVALID_INSTANCE': 'Invalid instance configuration. Please check the currently selected instance.',
   'error.NOT_TEAM_MEMBER': 'You are not a member of this team and cannot perform this operation.',
   'error.PERMISSION_DENIED': 'You do not have permission to perform this operation.',
@@ -1257,10 +1491,12 @@ export const enUS = {
   'error.NO_VALID_MESSAGES': 'No valid messages to import.',
   'error.MISSING_WIKI_ID': 'Missing Wiki information.',
   'error.WIKI_NOT_FOUND': 'The Wiki does not exist or has been deleted.',
-  'error.WIKI_EMPTY_NO_SOURCES': 'No source files have been uploaded for this Wiki. Please upload .md files before extracting.',
+  'error.WIKI_EMPTY_NO_SOURCES': 'No source files have been uploaded for this Wiki. Please upload files before extracting.',
   'error.MISSING_FILES': 'Please upload at least one file.',
   'error.TOO_MANY_FILES': 'The number of uploaded files exceeds the limit (max 10). Please upload in batches.',
-  'error.FILE_TOO_LARGE': 'A single file cannot exceed 512KB. Please trim it before uploading.',
+  // Not hardcoded to 512KB: the limit is per-format (text 512KB / binary 10MB,
+  // overridable per extension).
+  'error.FILE_TOO_LARGE': 'A single file exceeds the size limit for its format. Please trim it before uploading.',
   'error.TOTAL_TOO_LARGE': 'The total upload size cannot exceed 5MB. Please upload in batches.',
   'error.MISSING_CODE_GRAPH_ID': 'Missing CodeGraph information.',
   'error.CODE_GRAPH_NOT_FOUND': 'The CodeGraph does not exist or has been deleted.',
@@ -1269,6 +1505,15 @@ export const enUS = {
   'error.VALIDATION_ERROR': 'Invalid request parameters. Please check your input and try again.',
   'error.RATE_LIMITED': 'Too many requests. Please try again later.',
   'error.INTERNAL_ERROR': 'Internal server error. Please try again later.',
+  // First login with a self-provided user_key (key not found → auto-create account)
+  // failed while creating the account. Distinct from "invalid key": the key itself is
+  // fine here; the server-side account creation failed.
+  'error.USER_CREATE_FAILED': 'Failed to create an account with this user_key. Please try again later or contact the administrator.',
+  // Skill data plane: (team, owner_agent, name) hit the unique index (42201).
+  // The import flow probes for a same-name skill and replaces after confirmation,
+  // so reaching this message means an uncovered path.
+  'error.SKILL_NAME_DUPLICATE':
+    'This Agent already has a skill with the same name. Use Import (same-name imports are replaced after confirmation) or delete the old skill first.',
   'error.network': 'Network request failed. Please check if the service is available and try again.',
   'error.timeout': 'Request timed out. Please try again later.',
   'error.emptyResponse': 'The server returned an empty response. Please try again later.',
@@ -1323,7 +1568,7 @@ export const enUS = {
   // Each description follows "what it is → how to import → how to use" for first-time users)
   'onboarding.guide.asset.wiki.title': 'Wiki: team document assets',
   'onboarding.guide.asset.wiki.desc':
-    'What: a knowledge base for shared team documents. Import: click "Create Wiki" → open it and upload Markdown files (.md/.txt, multi-select & drag-drop supported) → trigger "Extract" to build searchable knowledge pages. Use: click "Allocate to Agent" on a Wiki card, or tick it in the Agent edit dialog — bound Agents can then retrieve and cite these documents in chat.',
+    'What: a knowledge base for shared team documents. Import: click "Create Wiki" → open it and upload files (.md/.txt/.docx/.xlsx/.pptx/.pdf supported, multi-select & drag-drop supported) → trigger "Extract" to build searchable knowledge pages. Use: click "Allocate to Agent" on a Wiki card, or tick it in the Agent edit dialog — bound Agents can then retrieve and cite these documents in chat.',
   'onboarding.guide.asset.code.title': 'CodeGraph: team code assets',
   'onboarding.guide.asset.code.desc':
     'What: an index and call graph built over team code repositories. Import: click "Register repo" and paste a Git HTTPS URL — indexing runs automatically. Use: once allocated to an Agent, the Agent can search code and explore call chains in chat to answer repo-related questions.',
@@ -1380,6 +1625,9 @@ export const enUS = {
   'guide.quick.history.desc': 'Run the script from the repo root to import historical Sessions and Skills from local IDEs, so multiple Agents share existing memory and capabilities.',
   'guide.quick.history.sources': 'Sources such as {{sources}} are supported; replace the target Team and Agent IDs before running.',
   'guide.quick.history.dupHint': ' If you already chose to import at the end of the script setup, no need to run again.',
+  'guide.verify.title': 'Verify success: start a new conversation in your IDE',
+  'guide.verify.desc':
+    'Start a new conversation in a connected IDE. During session init you will see a "Link team assets?" option — seeing it and choosing "Yes" means your setup succeeded and your Agent can read the linked team assets.',
 
   // Preparation
   'guide.proxyHint.reading': 'Reading the local Proxy address…',
@@ -1459,6 +1707,71 @@ export const enUS = {
   'guide.replay.button': 'Replay Guide',
   'guide.replayStarted': 'The guide will restart — please follow the prompts.',
 
+  // Memory commands (mem: commands)
+  'guide.mem.title': 'Memory Commands',
+  'guide.mem.sub': 'mem: commands available in chat',
+  'guide.mem.intro.title': 'Use mem: commands in the conversation',
+  'guide.mem.intro.desc':
+    'Once Memory is connected, type the commands below directly in the chat with your Agent to manage this session\u2019s asset bindings, archive Skills, and manage Tasks.',
+  'guide.mem.intro.format':
+    'The standard format is mem:<command> with no space after the colon. Command names are case-insensitive.',
+  'guide.mem.optionsTitle': 'You can reply with:',
+  'guide.mem.recommended': 'Recommended',
+
+  // Command groups
+  'guide.mem.group.session.title': 'Everyday',
+  'guide.mem.group.session.sub': 'Session binding \u00b7 asset sync \u00b7 archive',
+  'guide.mem.group.task.title': 'Task Management',
+  'guide.mem.group.task.sub': 'Create and update the bound Task (with confirmation flow)',
+
+  // Commands: everyday
+  'guide.mem.cmd.sessionReset.desc':
+    'Reset this session\u2019s team / Agent / Task binding and immediately re-open the selection.',
+  'guide.mem.cmd.sync.desc':
+    'Refresh all asset injections for this session (Skill / memory / Knowledge / Task & Agent descriptions).',
+  'guide.mem.cmd.createSkill.desc':
+    'Archive this conversation as a Skill, extracted asynchronously; append a prompt to focus the key points.',
+  'guide.mem.cmd.help.desc': 'Show help for all mem: commands.',
+
+  // Commands: task management
+  'guide.mem.cmd.createTask.desc': 'Create a Task from the current conversation context and bind it to this session.',
+  'guide.mem.cmd.createTask.detail1':
+    'No argument: the Agent infers the title and description from the recent conversation.',
+  'guide.mem.cmd.createTask.detail2':
+    'With argument: the argument is used as the title (truncated at 40 chars) and the Agent only generates the description. If this session already has a real Task bound, a preview of the new Task is returned for confirmation.',
+  'guide.mem.cmd.createTask.opt.confirm': 'Override the binding and create the new Task.',
+  'guide.mem.cmd.createTask.opt.update': 'Keep reusing the current Task and only update its description (recommended).',
+  'guide.mem.cmd.createTask.opt.cancel': 'Cancel without any changes.',
+  'guide.mem.cmd.updateTask.desc': 'Update the description of the bound Task.',
+  'guide.mem.cmd.updateTask.detail1':
+    'No argument: the Agent compares the current description with the recent conversation to generate a new one; if there is no substantial change, it reports no update needed (idempotent, safe to retry).',
+  'guide.mem.cmd.updateTask.detail2':
+    'With argument: the argument is used directly as the new description and a preview is returned. If no Task is bound, it asks you to run mem:create-task first; if the bound Task was not created by you, the update is rejected.',
+  'guide.mem.cmd.updateTask.opt.confirm': 'Confirm the description update.',
+  'guide.mem.cmd.updateTask.opt.cancel': 'Cancel the update.',
+
+  // Command examples
+  'guide.mem.examples.title': 'Command Examples',
+  'guide.mem.examples.sub': 'A set of common commands, copy all at once',
+  'guide.mem.examples.copyAll': 'Copy All',
+  'guide.mem.examples.list': [
+    'mem:sync',
+    'mem:create-skill Summarize the DB migration steps and pitfalls',
+    'mem:create-task Refactor SessionRegistrar',
+    'mem:create-task confirm',
+    'mem:create-task cancel',
+    'mem:update-task Add today\u2019s progress and remaining risks',
+    'mem:update-task confirm',
+    'mem:update-task cancel',
+    'mem:session-reset',
+    'mem:help',
+  ].join('\n'),
+
+  // Command argument placeholders
+  'guide.mem.arg.title': '[title]',
+  'guide.mem.arg.newDesc': '[new description]',
+  'guide.mem.arg.prompt': '[prompt]',
+
   // Best practice steps (Team Coding)
   'guide.practice.team.step1.title': 'Unified identity',
   'guide.practice.team.step1.short': 'One team identity across all IDEs',
@@ -1517,4 +1830,234 @@ export const enUS = {
   'guide.manual.note.openclaw.0': 'Header preselect required: team-id / agent-id / task-id / conversation-id',
   'guide.manual.note.openclaw.1': 'x-conversation-id identifies the current session — change it for each new conversation',
   'guide.manual.note.openclaw.2': 'x-task-id is required in the current version; use "no-task" when there is none',
+  'guide.manual.pi.extension': 'Extension directory',
+  'guide.manual.note.pi.extension': 'Install Pi, then run the command from the TencentDB Agent Memory repository root. The -e flag loads the Pi extension.',
+  'guide.manual.note.pi.identity': 'Use your team ID, agent ID, and personal API key from the panel. TDAI_TASK_ID is optional.',
+  'guide.manual.note.pi.endpoint': 'Set TDAI_PROXY_URL to the Proxy root URL. The extension builds the default endpoint ending in /pi/<instance ID>/v1. Use a model ID configured in the Proxy upstream.',
+
+  // ===== Analytics (Observability) =====
+  'menu.analytics': 'Observability',
+  'menu.group.observability': 'Observability',
+  'menu.desc.analytics': 'Team memory usage metrics dashboard (admin only)',
+  'analytics.title': 'Observability',
+  'analytics.subtitle': 'Team memory usage metrics · Session adoption / tool calls / bypass (source: ClickHouse telemetry)',
+  'analytics.range': 'Last {{days}} days',
+  'analytics.allSpaces': 'All Spaces',
+  'analytics.refresh': 'Refresh',
+  'analytics.loading': 'Loading…',
+  'analytics.notLoaded': 'Not loaded',
+  'analytics.updatedAt': 'Updated at {{time}}',
+  'analytics.chUnreachable': 'ClickHouse is configured but unreachable; data cannot be loaded.',
+  'analytics.chNotConfigured': 'ClickHouse is not configured; observability data is unavailable.',
+  'analytics.featureDisabled.title': 'Feature unavailable',
+  'analytics.featureDisabled.desc':
+    'Observability is not enabled for this deployment (ClickHouse telemetry not configured, or disabled by the administrator).',
+  'analytics.chProbeFailed': 'Failed to probe ClickHouse status. Please retry later or contact an admin.',
+  'analytics.unit.times': 'calls',
+  'analytics.trend.max': 'Peak {{value}}',
+  'analytics.trend.singlePoint': 'The current time window covers only one calendar day, so no trend comparison is available. Switch to a longer window to see the trend.',
+  'analytics.noPermission.title': 'No Permission',
+  'analytics.noPermission.desc': 'The observability page is only available to system admins.',
+  'analytics.kpi.rate': 'Tool Call Rate',
+  'analytics.kpi.avg': 'Avg Calls per Session',
+  'analytics.kpi.bypass': 'Bypass Rate',
+  'analytics.kpi.sessions': 'Distinct Sessions',
+  'analytics.kpi.total': 'Total Calls',
+  'analytics.vsPrev': 'vs previous period',
+  'analytics.perInitSession': 'per init Session',
+  'analytics.bypassSub': '{{bypass}} bypass / {{normal}} normal',
+  'analytics.initSessionsSub': 'init sessions in current period',
+  'analytics.totalCallsSub': 'bridge_call total',
+  'analytics.section.endpointShare': 'Endpoint Share',
+  'analytics.section.timeseries': 'Daily Trend (Session Init / Called / Bypass)',
+  'analytics.section.topBodies': 'Top Call Bodies',
+  'analytics.section.bypassReasons': 'Bypass Reasons',
+  'analytics.empty.bridge': 'No bridge_call data',
+  'analytics.empty.bypass': 'No bypass records',
+  'analytics.empty.trend': 'No history data',
+  'analytics.empty.trace': 'No trace records',
+  'analytics.trend.init': 'Init Sessions',
+  'analytics.trend.called': 'Called Sessions',
+  'analytics.trend.bypass': 'Bypass Sessions',
+  'analytics.calls.col.endpoint': 'Endpoint',
+  'analytics.calls.col.body': 'Body preview (first 200 chars)',
+  'analytics.calls.col.hash': 'Request Hash',
+  'analytics.calls.col.count': 'Occurrences',
+  'analytics.calls.col.pct': 'Share',
+
+  // Asset categories
+  'analytics.section.assetCategory': 'Asset Call Distribution',
+  'analytics.section.assetCategorySub': 'Grouped by asset category (full dataset) · click a card to drill into call details',
+  'analytics.category.memory': 'Memory',
+  'analytics.category.skill': 'Skill',
+  'analytics.category.wiki': 'Wiki',
+  'analytics.category.codegraph': 'Code Graph',
+  'analytics.category.other': 'Other',
+  'analytics.category.memory.desc': 'Long-term memory and past experience recall',
+  'analytics.category.skill.desc': 'Standard workflows and specialized capabilities',
+  'analytics.category.wiki.desc': 'Team knowledge and design doc retrieval',
+  'analytics.category.codegraph.desc': 'Code structure and call relationship analysis',
+  'analytics.category.other.desc': 'Unclassified endpoints; classification rules need updating',
+  'analytics.category.calls': 'Calls',
+  'analytics.category.noEndpoint': 'No endpoints yet',
+
+  // Member dimension
+  'analytics.section.members': 'Member Usage',
+  'analytics.section.membersSub': 'Call behavior grouped by member · identifies who has adopted and who has not',
+  'analytics.member.col.user': 'Member / user_id',
+  'analytics.member.col.calls': 'Calls',
+  'analytics.member.col.sessions': 'Sessions',
+  'analytics.member.col.topCategory': 'Top Asset',
+  'analytics.member.col.avgElapsed': 'Avg Latency',
+  'analytics.member.col.errors': 'Errors',
+  'analytics.member.col.lastCall': 'Last Call',
+  'analytics.member.col.op': 'Action',
+  'analytics.member.unassigned': 'Unassigned (no member in report)',
+  'analytics.member.unrecognized': 'Unrecognized user',
+  'analytics.member.sampled': 'Member stats are based on the latest {{sampled}} calls (out of {{total}}), not the full dataset. Narrow the time window or filter by Space for full coverage.',
+  'analytics.empty.member': 'No member call data',
+
+  // Trace details
+  'analytics.section.trace': 'Call Details (Trace)',
+  'analytics.section.traceSub': 'Each row is one real call · click a row to expand the full request body',
+  'analytics.trace.col.time': 'Time',
+  'analytics.trace.col.user': 'Member',
+  'analytics.trace.col.agent': 'Client',
+  'analytics.trace.col.tool': 'Initiated Tool',
+  'analytics.trace.col.endpoint': 'Executed Endpoint',
+  'analytics.trace.col.status': 'Status',
+  'analytics.trace.col.elapsed': 'Latency',
+  'analytics.trace.endpointPlaceholder': 'Search by endpoint (fuzzy)',
+  'analytics.trace.search': 'Search',
+  'analytics.trace.clearFilters': 'Clear filters',
+  'analytics.trace.range': '{{from}}–{{to}} of {{total}}',
+  'analytics.trace.prev': 'Previous',
+  'analytics.trace.next': 'Next',
+  'analytics.trace.emptyBody': '(no request body)',
+
+  // View tabs
+  'analytics.tab.behavior': 'Usage Behavior',
+  'analytics.tab.cost': 'Cost & Models',
+
+  // Cost KPIs
+  'analytics.usage.kpi.requests': 'Model Requests',
+  'analytics.usage.kpi.sessions': 'Sessions',
+  'analytics.usage.kpi.users': 'Members',
+  'analytics.usage.kpi.totalTokens': 'Total Tokens',
+  'analytics.usage.kpi.prompt': 'Prompt',
+  'analytics.usage.kpi.completion': 'Completion',
+  'analytics.usage.kpi.cacheHit': 'Cache Hit Rate',
+  'analytics.usage.kpi.cacheTokens': 'Cached Tokens',
+  'analytics.usage.kpi.cacheHitHint': 'share of prompt tokens',
+  'analytics.usage.kpi.credit': 'Credit Spent',
+  'analytics.usage.kpi.models': 'Models',
+  'analytics.usage.kpi.saved': 'Credit Saved',
+  'analytics.usage.kpi.compressSaved': 'Tokens Saved',
+  'analytics.usage.kpi.savedHint': 'from caching and compression',
+
+  // Cost trends
+  'analytics.usage.section.tokenTrend': 'Daily Token Trend',
+  'analytics.usage.section.creditTrend': 'Daily Credit Trend',
+  'analytics.usage.section.creditTrendSub': 'Charted separately from tokens — combining them would flatten the credit curve',
+  'analytics.usage.trend.prompt': 'Prompt Tokens',
+  'analytics.usage.trend.completion': 'Completion Tokens',
+  'analytics.usage.trend.cacheHit': 'Cached Tokens',
+  'analytics.usage.trend.credit': 'Credit Spent',
+  'analytics.usage.trend.creditSaved': 'Credit Saved',
+
+  // Model distribution
+  'analytics.usage.section.byModel': 'Model Usage & Cost Distribution',
+  'analytics.usage.section.byModelSub': 'Sorted by credit spent · the routed column counts requests forwarded from other models',
+  'analytics.usage.model.col.model': 'Model',
+  'analytics.usage.model.col.requests': 'Requests',
+  'analytics.usage.model.col.pctRequests': 'Req. Share',
+  'analytics.usage.model.col.tokens': 'Tokens',
+  'analytics.usage.model.col.credit': 'Credit',
+  'analytics.usage.model.col.pctCredit': 'Credit Share',
+  'analytics.usage.model.col.routed': 'Routed In',
+
+  // Raw usage records (note: non_tokenhub is a normal passthrough marker, not an anomaly)
+  'analytics.usage.section.raw': 'Raw Usage Records',
+  'analytics.usage.section.rawSub': 'Reports that bypassed the TokenHub billing path or failed billing parsing are archived as-is · click a row for the raw payload',
+  'analytics.usage.raw.actionable': 'Need attention (billing gap)',
+  'analytics.usage.raw.passthrough': 'Non-TokenHub path (normal)',
+  'analytics.usage.raw.col.time': 'Time',
+  'analytics.usage.raw.col.reason': 'Archive Reason',
+  'analytics.usage.raw.col.model': 'Model',
+  'analytics.usage.raw.col.user': 'Member',
+  'analytics.usage.raw.col.key': 'Key ID',
+  'analytics.usage.raw.col.space': 'Space',
+  'analytics.usage.raw.allReasons': 'All reasons',
+  'analytics.usage.raw.emptyPayload': '(no raw payload)',
+  'analytics.usage.reason.non_tokenhub': 'Non-TokenHub path',
+  'analytics.usage.reason.unknown_model': 'Model not in pricing table',
+  'analytics.usage.reason.invalid_format': 'Invalid usage format',
+  'analytics.usage.reason.invalid_credit': 'Credit calculation anomaly',
+  'analytics.usage.reason.report_failed': 'Report failed',
+
+  'analytics.usage.empty.model': 'No model usage data',
+  'analytics.usage.empty.raw': 'No archived records under the current filter',
+  'analytics.usage.empty.trend': 'No usage history data',
+  'analytics.usage.empty.detail': 'No usage records',
+
+  // Usage detail columns
+  'analytics.usage.detail.col.flags': 'Flags',
+  'analytics.usage.detail.stream': 'Stream',
+  'analytics.usage.detail.routed': 'Routed',
+  'analytics.usage.detail.routedFrom': 'Routed from {{model}}',
+
+  // Drill-down drawer
+  'analytics.drill.open': 'View details',
+  'analytics.drill.view.trace': 'Call Details',
+  'analytics.drill.view.usage': 'Usage Details',
+  'analytics.drill.categoryHint': 'calls for this asset type',
+  'analytics.drill.knowledgeAmbiguous':
+    'Wiki and Code Graph share the knowledge-service bridge source, and the kernel only filters by bridge_source — so the results below include all knowledge calls and cannot be narrowed to a single type.',
+
+  // ===== SessionDefault (v3.3 user-level Session default Team/Agent/Task) =====
+  'sessionDefault.title': 'Session Default Config',
+  'sessionDefault.desc': 'New Sessions use it automatically, skipping selection.',
+  'sessionDefault.empty': 'Not set',
+  'sessionDefault.create': 'Set Default',
+  'sessionDefault.create.tooltip': 'Pick the default Team / Agent / Task',
+  'sessionDefault.edit': 'Edit',
+  'sessionDefault.edit.tooltip': 'Edit the default',
+  'sessionDefault.clear': 'Clear',
+  'sessionDefault.clear.tooltip': 'New Sessions will fall back to manual selection',
+  'sessionDefault.clear.confirm': 'Clear the default configuration?',
+  'sessionDefault.clear.desc': 'New Sessions fall back to manual selection; running sessions are unaffected.',
+  'sessionDefault.clear.ok': 'Clear',
+
+  // Dialog
+  'sessionDefault.dialog.create.caption': 'Set Session Default',
+  'sessionDefault.dialog.edit.caption': 'Edit Session Default',
+  'sessionDefault.dialog.desc': 'Pick Team, Agent, then Task. If the config becomes invalid, it silently falls back to manual selection without interrupting you.',
+  'sessionDefault.dialog.submit': 'Save',
+  'sessionDefault.dialog.cancel': 'Cancel',
+
+  // Fields
+  'sessionDefault.field.team': 'Team',
+  'sessionDefault.field.agent': 'Agent',
+  'sessionDefault.field.task': 'Task',
+
+  // Placeholders
+  'sessionDefault.team.placeholder.select': 'Select a Team',
+  'sessionDefault.team.placeholder.empty': 'You are not a member of any Team',
+  'sessionDefault.agent.placeholder.select': 'Select an Agent',
+  'sessionDefault.agent.placeholder.needTeam': 'Select a Team first',
+  'sessionDefault.agent.placeholder.empty': 'No available Agent under the current Team',
+  'sessionDefault.task.placeholder.select': 'Select a Task or "no task binding"',
+  'sessionDefault.task.placeholder.needTeam': 'Select a Team first',
+  'sessionDefault.task.extra': 'Pick "default" to bind no Task — recall spans all memories of the Agent.',
+  'sessionDefault.task.sentinel.label': 'default (no task binding)',
+
+  // Summary rows
+  'sessionDefault.summary.team': 'Team',
+  'sessionDefault.summary.agent': 'Agent',
+  'sessionDefault.summary.task': 'Task',
+  'sessionDefault.summary.unresolved': '(invalid / cannot resolve)',
+
+  // Toast
+  'sessionDefault.notify.saved': 'Default saved; new Sessions will use it automatically',
+  'sessionDefault.notify.cleared': 'Default cleared',
 };

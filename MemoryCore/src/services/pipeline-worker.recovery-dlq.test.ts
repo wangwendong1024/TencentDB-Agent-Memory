@@ -131,8 +131,6 @@ describe("PipelineWorker recovery exhaustion", () => {
     const worker = new PipelineWorker(backend, executor, {
       concurrency: 1,
       pollIntervalMs: 1,
-      lockTtlMs: 0,
-      lockRenewIntervalMs: 60_000,
     });
 
     await worker.start();
@@ -184,8 +182,6 @@ describe("PipelineWorker recovery exhaustion", () => {
     const worker = new PipelineWorker(backend, executor, {
       concurrency: 1,
       pollIntervalMs: 1,
-      lockTtlMs: 0,
-      lockRenewIntervalMs: 60_000,
     });
 
     await worker.start();
@@ -233,8 +229,6 @@ describe("PipelineWorker recovery exhaustion", () => {
     const worker = new PipelineWorker(backend, executor, {
       concurrency: 1,
       pollIntervalMs: 1,
-      lockTtlMs: 0,
-      lockRenewIntervalMs: 60_000,
     });
 
     await worker.start();

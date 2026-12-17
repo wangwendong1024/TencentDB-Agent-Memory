@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { IMemoryStore, L0Record } from "../core/store/types.js";
-import { VectorStore } from "../core/store/sqlite.js";
+import { VectorStore } from "../core/store/sqlite/memory-store.js";
 import {
   handleConversationAdd,
   type V2RouterDeps,
@@ -36,6 +36,23 @@ function makeDeps(store: IMemoryStore): V2RouterDeps {
 }
 
 describe("conversation/add SQLite event-loop fairness", () => {
+  it("batches only fresh full-length IDs and preserves stable caller IDs", async () => {
+    const batch = vi.fn(async (rows: L0Record[]) => rows.length);
+    const single = vi.fn(() => ({ status: "duplicate" as const }));
+    const deps = makeDeps({ insertL0Batch: batch, insertL0IfAbsent: single } as unknown as IMemoryStore);
+    const auth = { apiKey: "test-only", serviceId: "default" };
+    const msg = { role: "user", content: "test" };
+    const first = await handleConversationAdd({ messages: [msg, msg] }, auth, "fresh", deps);
+    expect(first.code).toBe(0);
+    const ids = batch.mock.calls[0][0].map(row => row.id);
+    expect(new Set(ids).size).toBe(2);
+    for (const id of ids) expect(id).toMatch(/^msg-[a-f0-9]{32}$/);
+    const retry = await handleConversationAdd({ messages: [{ ...msg, id: "fixed" }] }, auth, "retry", deps);
+    expect(retry.data).toMatchObject({ accepted_ids: ["fixed"] });
+    expect(single).toHaveBeenCalledTimes(1);
+    expect(batch).toHaveBeenCalledTimes(1);
+  });
+
   it("yields to I/O between ordered synchronous SQLite writes", async () => {
     const contents = Array.from({ length: 32 }, (_, index) => `message-${index}`);
     const written: string[] = [];
