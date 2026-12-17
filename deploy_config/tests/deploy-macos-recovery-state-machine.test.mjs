@@ -344,6 +344,11 @@ chmod() {
 curl() { return 0; }
 sleep() { return 0; }
 shasum() {
+  # macOS ships shasum. Fall back to coreutils on hosts without it.
+  if type -P shasum >/dev/null 2>&1; then
+    command shasum "$@"
+    return $?
+  fi
   if [[ "\${1:-}" == "-a" ]]; then shift 2; fi
   command sha256sum "$@"
 }
