@@ -18,6 +18,7 @@ import { MemoryPipelineManager } from "./pipeline-manager.js";
 import type { L2Runner, L3Runner } from "./pipeline-manager.js";
 import { SessionFilter } from "./session-filter.js";
 import { extractL1Memories } from "../core/record/l1-extractor.js";
+import { createL1SceneContext, l1SceneScopeKey } from "./l1-scene-isolation.js";
 import { isLowValueProcessMemory } from "../core/record/l1-quality-gate.js";
 import { readConversationMessagesGroupedBySessionId } from "../core/conversation/l0-recorder.js";
 import type { ConversationMessage } from "../core/conversation/l0-recorder.js";
@@ -525,7 +526,7 @@ export function createL1Runner(opts: {
       let maxRecordedAtMs = 0;
       for (const m of processed) {
         if (m.recordedAtMs > maxRecordedAtMs) maxRecordedAtMs = m.recordedAtMs;
-        const groupKey = `${m.userId}\u0000${m.agentId}\u0000${m.sessionId}`;
+        const groupKey = l1SceneScopeKey(m);
         let g = groupMap.get(groupKey);
         if (!g) {
           g = { sessionId: m.sessionId, teamId: m.teamId, taskId: m.taskId, userId: m.userId, agentId: m.agentId, messages: [] };
@@ -579,6 +580,7 @@ export function createL1Runner(opts: {
       let totalExtracted = 0;
       let totalStored = 0;
       let lastSceneName: string | undefined;
+      const sceneContext = createL1SceneContext();
       const profileScopes = new Set<string>();
       const l1PromptTargets = groups.map((group) => ({
         teamId: group.teamId,
@@ -612,7 +614,7 @@ export function createL1Runner(opts: {
               agentId: group.agentId,
               layer: "l1",
             })),
-            previousSceneName: lastSceneName ?? (runnerState.last_scene_name || undefined),
+            previousSceneName: sceneContext.previous(l1SceneScopeKey({ ...group, content: group.messages[0]?.content ?? '' })),
             vectorStore,
             embeddingService,
             conflictRecallTopK: cfg.embedding.conflictRecallTopK,
@@ -649,6 +651,7 @@ export function createL1Runner(opts: {
         }
         if (l1Result.lastSceneName) {
           lastSceneName = l1Result.lastSceneName;
+          sceneContext.remember(l1SceneScopeKey({ ...group, content: group.messages[0]?.content ?? '' }), lastSceneName);
         }
       }
 

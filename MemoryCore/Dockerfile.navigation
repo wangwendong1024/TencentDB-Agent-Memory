@@ -1,0 +1,5 @@
+FROM tdai-memory-core:myfeat-l1-durable-20260903-v5
+COPY src/gateway/l1-source-navigation.ts /app/src/gateway/l1-source-navigation.ts
+COPY src/gateway/v2-router.ts /app/src/gateway/v2-router.ts
+COPY src/utils/l1-scene-isolation.ts /app/src/utils/l1-scene-isolation.ts
+COPY src/utils/pipeline-factory.ts /app/src/utils/pipeline-factory.ts

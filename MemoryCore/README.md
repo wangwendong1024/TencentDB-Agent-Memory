@@ -1,5 +1,7 @@
 # MemoryCore
 
+myfeat extension: [L1 source navigation, scene isolation, verification and rollback](L1_NAVIGATION.md).
+
 MemoryCore is the **memory and metadata core** of TencentDB Agent Memory. It provides unified storage and APIs for three types of data:
 
 - **Memory**: L0 conversations, L1 atomic memories, L2 scenarios, and L3 profiles.

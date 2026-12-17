@@ -17,6 +17,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type http from "node:http";
 import { classifyError } from "./error-handler.js";
+import { attachL1Sources } from "./l1-source-navigation.js";
 import type { IMemoryStore, L0InsertResult, L0Record, ProfileSyncRecord } from "../core/store/types.js";
 import type { EmbeddingService } from "../core/store/embedding.js";
 import { createScopedStorageAdapter, type StorageAdapter } from "../core/storage/adapter.js";
@@ -1278,7 +1279,7 @@ async function handleAtomicQuery(body: unknown, _auth: V2AuthContext, requestId:
       task_id: r.task_id,
       created_at: r.created_time, updated_at: r.updated_time,
     }));
-    return successEnvelope<AtomicQueryData>({ items, total: result.total }, requestId);
+    return successEnvelope<AtomicQueryData>({ items: await attachL1Sources(items, store, deps.getStorage(), iso), total: result.total }, requestId);
   }
 
   // Fallback: legacy
@@ -1304,7 +1305,7 @@ async function handleAtomicQuery(body: unknown, _auth: V2AuthContext, requestId:
     created_at: r.created_time, updated_at: r.updated_time,
   }));
 
-  return successEnvelope<AtomicQueryData>({ items, total }, requestId);
+  return successEnvelope<AtomicQueryData>({ items: await attachL1Sources(items, store, deps.getStorage(), iso), total }, requestId);
 }
 
 async function handleAtomicCount(body: unknown, _auth: V2AuthContext, requestId: string, deps: V2RouterDeps): Promise<ApiResponseEnvelope> {
@@ -1414,7 +1415,7 @@ async function handleAtomicSearch(body: unknown, auth: V2AuthContext, requestId:
     created_at: r.created_at, updated_at: r.updated_at, score: r.score,
   }));
 
-  return successEnvelope<AtomicSearchData>({ items }, requestId);
+  return successEnvelope<AtomicSearchData>({ items: await attachL1Sources(items, deps.getStore(), deps.getStorage(), iso) }, requestId);
 }
 
 async function handleAtomicDelete(body: unknown, auth: V2AuthContext, requestId: string, deps: V2RouterDeps): Promise<ApiResponseEnvelope> {

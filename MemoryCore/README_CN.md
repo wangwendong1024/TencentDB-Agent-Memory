@@ -1,5 +1,7 @@
 # MemoryCore
 
+myfeat 扩展：[L1 来源导航、场景隔离、验证与回退说明](L1_NAVIGATION.md)。
+
 MemoryCore 是 TencentDB Agent Memory 的**记忆与元数据核心**，统一存储并提供三类数据能力：
 
 - **Memory**：L0 对话、L1 原子记忆、L2 场景记忆和 L3 核心画像。

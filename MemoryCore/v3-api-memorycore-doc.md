@@ -1,5 +1,7 @@
 # v3 接口文档 · 卷一 MemoryCore
 
+myfeat 的 Atomic 查询/搜索响应增加可选来源导航字段，详见 [L1_NAVIGATION.md](L1_NAVIGATION.md)。原有字段保持兼容；来源不可用不代表记忆内容已验证。
+
 > 服务：MemoryCore（记忆内核），端口 `8420`
 > 本卷覆盖 MemoryCore 暴露的全部 `/v3/*` 接口。MemoryKnowledge（`/v3/wiki`、`/v3/code-graph` 等）见卷二，MemoryProxy 见卷三。
 > 维护约定：接口变更（新增/改字段/改错误码）须在同一 PR 内更新本文档。

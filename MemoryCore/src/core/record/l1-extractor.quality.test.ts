@@ -78,6 +78,34 @@ describe("L1 deterministic quality gate", () => {
     await expect(extraction).rejects.toBe(timeoutError);
   });
 
+  it("uses a caller-provided stable record ID for restart-safe backfill", async () => {
+    const baseDir = await fs.mkdtemp(path.join(os.tmpdir(), "tdai-l1-stable-id-"));
+    tempDirs.push(baseDir);
+    const result = await extractL1Memories({
+      messages: [{ id: "source-1", role: "user", content: "永久保留已经验证通过的历史回填结论。", timestamp: Date.now() }],
+      sessionKey: "stable-id-test",
+      baseDir,
+      config: {},
+      options: {
+        enableDedup: false,
+        recordIdFactory: (_memory, index) => `mem_backfill_fixed_${index}`,
+        llmRunner: { run: async () => JSON.stringify([{
+          scene_name: "历史回填",
+          message_ids: ["source-1"],
+          memories: [{
+            content: "历史 L0 回填经过质量门验证并可断点续跑。",
+            type: "episodic",
+            priority: 90,
+            source_message_ids: ["source-1"],
+            metadata: {},
+          }],
+        }]) },
+      },
+    });
+
+    expect(result.records[0]?.id).toBe("mem_backfill_fixed_0");
+  });
+
   it("recognizes Codex tool-process envelopes before the LLM call", () => {
     expect(isToolProcessEnvelope([
       "source_session: codex-hook-example",

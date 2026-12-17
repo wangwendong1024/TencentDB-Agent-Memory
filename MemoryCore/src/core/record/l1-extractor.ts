@@ -129,6 +129,13 @@ export async function extractL1Memories(params: {
     /** Override L1 generation timeout; pipeline callers pass the configured LLM timeout. */
     llmTimeoutMs?: number;
     /**
+     * Optional stable ID factory for restart-safe recovery/backfill jobs.
+     * The normal live pipeline intentionally keeps its random-ID behaviour.
+     */
+    recordIdFactory?: (memory: ExtractedMemory, index: number) => string;
+    /** Optional stricter evidence gate used by historical recovery jobs. */
+    candidateValidator?: (memory: ExtractedMemory, messages: ConversationMessage[]) => { accepted: boolean; reason: string };
+    /**
      * Host-neutral LLM runner. When provided, used instead of creating
      * a CleanContextRunner (decouples from OpenClaw runtime).
      */
@@ -237,6 +244,21 @@ export async function extractL1Memories(params: {
         );
         continue;
       }
+      const evidenceDecision = options.candidateValidator?.({
+        content: mem.content,
+        type: memType,
+        priority: typeof mem.priority === "number" ? mem.priority : 50,
+        source_message_ids: Array.isArray(mem.source_message_ids) ? mem.source_message_ids : [],
+        metadata: mem.metadata ?? {},
+        scene_name: scene.scene_name,
+      }, newMessages);
+      if (evidenceDecision && !evidenceDecision.accepted) {
+        qualityRejectCounts.set(
+          evidenceDecision.reason,
+          (qualityRejectCounts.get(evidenceDecision.reason) ?? 0) + 1,
+        );
+        continue;
+      }
       allExtracted.push({
         content: mem.content,
         type: memType,
@@ -289,9 +311,9 @@ export async function extractL1Memories(params: {
   }
 
   // Assign temporary IDs to extracted memories (needed for batch dedup)
-  const memoriesWithIds = extracted.map((m) => ({
+  const memoriesWithIds = extracted.map((m, index) => ({
     ...m,
-    record_id: generateMemoryId(),
+    record_id: options.recordIdFactory?.(m, index) ?? generateMemoryId(),
   }));
 
   // Step 2: Batch Conflict Detection + Write
